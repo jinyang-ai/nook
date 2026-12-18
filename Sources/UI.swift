@@ -18,21 +18,25 @@ enum Theme {
 
 enum Haptic {
     static var enabled: Bool { Settings.config.haptics }
-    private static func play(_ p: NSHapticFeedbackManager.FeedbackPattern) {
-        if enabled { NSHapticFeedbackManager.defaultPerformer.perform(p, performanceTime: .now) }
+    /// Trackpad motor first (strong, crisp); the public API if that isn't available.
+    private static func play(_ id: Int32, _ intensity: Float, fallback: NSHapticFeedbackManager.FeedbackPattern) {
+        guard enabled else { return }
+        if !Actuator.fire(id, intensity) {
+            NSHapticFeedbackManager.defaultPerformer.perform(fallback, performanceTime: .now)
+        }
     }
     /// Light click: slider steps.
-    static func tick() { play(.alignment) }
-    /// Firmer: the second tap of a double-tap landed, so the action is about to run.
-    static func thunk() { play(.levelChange) }
+    static func tick() { play(3, 1.0, fallback: .alignment) }
+    /// Firm: the second tap of a double-tap landed, so the action is about to run.
+    static func thunk() { play(6, 2.0, fallback: .levelChange) }
     /// First tap landed in a corner: the corner is armed.
-    static func arm() { play(.alignment) }
+    static func arm() { play(4, 1.4, fallback: .alignment) }
     /// An edge slide just engaged (a wrist never gets this).
-    static func grab() { play(.generic) }
+    static func grab() { play(5, 1.6, fallback: .generic) }
     /// Pushing past 0% or 100%: two quick knocks, like hitting a wall.
     static func wall() {
-        play(.levelChange)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.075) { play(.levelChange) }
+        play(6, 2.0, fallback: .levelChange)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.075) { play(6, 2.0, fallback: .levelChange) }
     }
 
     private static var lastT = 0.0

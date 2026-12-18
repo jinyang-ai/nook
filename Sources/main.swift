@@ -104,10 +104,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    static func restartTouches() { Model.shared.trackpads = TouchListener.shared.start() }
+    static func restartTouches() {
+        Model.shared.trackpads = TouchListener.shared.start()
+        Actuator.reset()
+    }
 }
 
 // MARK: - Debug flags
+
+if CommandLine.arguments.contains("--haptic-test") {
+    // Fires each haptic once, a second apart, and prints whether the motor accepted it.
+    for (name, id, k) in [("tick", Int32(3), Float(1.0)), ("arm", 4, 1.4), ("grab", 5, 1.6), ("thunk", 6, 2.0)] {
+        print(name, Actuator.fire(id, k))
+        Thread.sleep(forTimeInterval: 1)
+    }
+    exit(0)
+}
 
 if let i = CommandLine.arguments.firstIndex(of: "--render-hud"), i + 1 < CommandLine.arguments.count {
     // Draw the notch HUD (volume, brightness, text) under a fake notch to a PNG.

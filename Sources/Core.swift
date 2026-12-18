@@ -43,6 +43,54 @@ enum MT {
     static let start = sym("MTDeviceStart", (@convention(c) (UnsafeMutableRawPointer?, Int32) -> Void).self)
     static let stop = sym("MTDeviceStop", (@convention(c) (UnsafeMutableRawPointer?) -> Void).self)
     static let familyID = sym("MTDeviceGetFamilyID", (@convention(c) (UnsafeMutableRawPointer?, UnsafeMutablePointer<Int32>) -> Int32).self)
+    static let deviceID = sym("MTDeviceGetDeviceID", (@convention(c) (UnsafeMutableRawPointer?, UnsafeMutablePointer<UInt64>) -> Int32).self)
+    static let isBuiltIn = sym("MTDeviceIsBuiltIn", (@convention(c) (UnsafeMutableRawPointer?) -> Bool).self)
+    static let actuatorCreate = sym("MTActuatorCreateFromDeviceID", (@convention(c) (UInt64) -> Unmanaged<CFTypeRef>?).self)
+    static let actuatorOpen = sym("MTActuatorOpen", (@convention(c) (CFTypeRef) -> Int32).self)
+    static let actuatorClose = sym("MTActuatorClose", (@convention(c) (CFTypeRef) -> Int32).self)
+    static let actuate = sym("MTActuatorActuate", (@convention(c) (CFTypeRef, Int32, UInt32, Float, Float) -> Int32).self)
+}
+
+/// Direct line to the trackpad's haptic motor. Much stronger than NSHapticFeedbackManager,
+/// and it fires even when the finger has just lifted. Falls back to the public API if unavailable.
+enum Actuator {
+    private static var ref: CFTypeRef?
+    private static var tried = false
+
+    /// Built-in trackpad first, then any other.
+    private static func open() -> CFTypeRef? {
+        if let r = ref { return r }
+        if tried { return nil }
+        tried = true
+        guard let list = MT.createList?()?.takeRetainedValue(), let getID = MT.deviceID,
+              let create = MT.actuatorCreate, let openFn = MT.actuatorOpen else { return nil }
+        var devices: [UnsafeMutableRawPointer] = []
+        for i in 0..<CFArrayGetCount(list) {
+            if let d = CFArrayGetValueAtIndex(list, i) { devices.append(UnsafeMutableRawPointer(mutating: d)) }
+        }
+        devices.sort { (MT.isBuiltIn?($0) ?? false) && !(MT.isBuiltIn?($1) ?? false) }
+        for d in devices {
+            var id: UInt64 = 0
+            guard getID(d, &id) == 0, let a = create(id)?.takeRetainedValue() else { continue }
+            let rc = openFn(a)
+            Log.write("haptics: actuator for device \(id) open=\(rc)")
+            if rc == 0 { ref = a; return a }
+        }
+        return nil
+    }
+
+    /// Returns false when the motor can't be reached, so the caller can fall back.
+    @discardableResult static func fire(_ id: Int32, _ intensity: Float) -> Bool {
+        guard let a = open(), let act = MT.actuate else { return false }
+        return act(a, id, 0, 0, intensity) == 0
+    }
+
+    /// After a trackpad connects or disconnects.
+    static func reset() {
+        if let a = ref { _ = MT.actuatorClose?(a) }
+        ref = nil
+        tried = false
+    }
 }
 
 enum DS {

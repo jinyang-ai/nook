@@ -356,7 +356,7 @@ struct PanelView: View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Nook").font(.system(size: 24, weight: .regular, design: .serif))
-                Text("TRACKPAD CORNERS & EDGES").font(N.mono(9.5)).tracking(1.2).foregroundStyle(N.dim)
+                Text("MORE FROM YOUR TRACKPAD").font(N.mono(9.5)).tracking(1.2).foregroundStyle(N.dim)
             }
             Spacer()
             PowerChip(on: m.enabled) { m.setEnabled(!m.enabled) }

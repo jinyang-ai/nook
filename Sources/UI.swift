@@ -157,6 +157,7 @@ final class Model: ObservableObject {
     @Published var muted = false
     @Published var brightness = 0.0
     @Published var focus = Focus.brightness
+    @Published var askedAccess = false // ALLOW was pressed this launch
     @Published var accessibility = AXIsProcessTrusted()
     @Published var enabled = true
     @Published var editingCorners = false
@@ -242,8 +243,30 @@ final class Model: ObservableObject {
         Settings.update { $0.openAtLogin = on }
     }
 
-    static func openAccessibilitySettings() {
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+    static let settingsApp = "com.apple.systempreferences"
+    static var settingsInFront: Bool { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == settingsApp }
+
+    /// Opens System Settings on the Accessibility list and brings it forward. On some Macs the first open left
+    /// the pane behind (or never showed it), so it is checked a moment later and opened once more another way.
+    static func openAccessibilitySettings(retry: Bool = true) {
+        let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = true
+        NSWorkspace.shared.open(URL(string: pane)!, configuration: cfg) { _, err in
+            if let err { Log.write("settings: open failed (\(err.localizedDescription))") }
+        }
+        guard retry else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+            guard !AXIsProcessTrusted(), !settingsInFront else { return }
+            Log.write("settings: not in front after opening, trying again")
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            p.arguments = [pane]
+            try? p.run()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                NSRunningApplication.runningApplications(withBundleIdentifier: settingsApp).first?.activate()
+            }
+        }
     }
 
     /// Ask macOS for Accessibility, then open the right Settings pane.
@@ -257,17 +280,37 @@ final class Model: ObservableObject {
         Log.write("allow pressed (accessibility: \(AXIsProcessTrusted()))")
         Analytics.track("setup_allow_pressed")
         awaitingSwitch = !AXIsProcessTrusted()
+        waitTicks = 0
+        Model.shared.askedAccess = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { openAccessibilitySettings() }
     }
 
     /// True from pressing ALLOW until macOS reports the grant. A first run showed people stop at the list,
-    /// thinking the alert was the permission, so the notch keeps saying what is left (see remindSwitch).
+    /// thinking the alert was the permission, so the notch keeps saying what is left (see nudge).
     nonisolated(unsafe) static var awaitingSwitch = false
+    nonisolated(unsafe) static var waitTicks = 0   // seconds since ALLOW without the switch being flipped
+    nonisolated(unsafe) static var idleTicks = 0   // seconds with the panel closed and ALLOW never pressed
+    nonisolated(unsafe) static var nudges = 0
 
-    /// Called every second while Accessibility is still off: pin the reminder while System Settings is in front.
-    static func remindSwitch() {
-        guard awaitingSwitch, NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.systempreferences" else { return }
-        HUD.shared.show(symbol: "switch.2", text: "Switch Nook on", hold: 2.5, quiet: true)
+    /// Called every second while Accessibility is still off. Says the one thing left to do, in the notch:
+    /// flip the switch (after ALLOW), or come back and press ALLOW (if the panel was closed without it).
+    static func nudge() {
+        if awaitingSwitch {
+            waitTicks += 1
+            if settingsInFront {
+                HUD.shared.show(symbol: "switch.2", text: "Switch Nook on", hold: 2.5, quiet: true)
+            } else if waitTicks % 15 == 0 {
+                HUD.shared.show(symbol: "switch.2", text: "Switch Nook on in Settings", hold: 3)
+            }
+            return
+        }
+        guard (NSApp.delegate as? AppDelegate)?.panel?.isOpen != true else { idleTicks = 0; return }
+        idleTicks += 1
+        // Three times at most per launch: a reminder, not a nag.
+        if nudges < 3, idleTicks % 30 == 5 {
+            nudges += 1
+            HUD.shared.show(symbol: "hand.tap.fill", text: Model.shared.welcomed ? "Nook needs Accessibility" : "Finish setup in the menu bar", hold: 3.5)
+        }
     }
 }
 
@@ -415,11 +458,7 @@ struct PanelView: View {
 
     var footer: some View {
         HStack(spacing: 0) {
-            HStack(spacing: 4) {
-                TextButton("EDIT CONFIG ↗") { AppDelegate.editConfig() }
-                TextButton("QUIT") { NSApp.terminate(nil) }
-            }
-            .padding(.leading, -8) // hover capsules overhang; the text itself aligns with the column
+            // Edit Config and Quit live in the menu bar icon's right-click menu.
             Spacer()
             if let u = m.update {
                 // A newer release takes the credit's spot until installed.
@@ -566,7 +605,8 @@ struct WelcomeStrip: View {
             HStack(spacing: 8) {
                 step("01", "ALLOW ACCESSIBILITY", done: m.accessibility, dot: m.accessibility)
                 if !m.accessibility {
-                    InvertButton("ALLOW →") { Model.requestAccessibility() }
+                    InvertButton(m.askedAccess ? "SETTINGS →" : "ALLOW →") { Model.requestAccessibility() }
+                        .modifier(Beckon(on: !m.askedAccess))
                 }
             }
             .frame(height: 24)
@@ -590,7 +630,10 @@ struct WelcomeStrip: View {
 
     /// One line under the steps: always says what to do next.
     var hint: String {
-        if !m.accessibility { return "A LIST OPENS. FLIP THE SWITCH NEXT TO NOOK. THAT SWITCH IS THE PERMISSION." }
+        if !m.accessibility {
+            return m.askedAccess ? "SYSTEM SETTINGS OPENED ON A LIST. FLIP THE SWITCH NEXT TO NOOK. NOTHING OPENED? PRESS SETTINGS AGAIN."
+                                 : "PRESS ALLOW. A LIST OPENS: FLIP THE SWITCH NEXT TO NOOK. THAT SWITCH IS THE PERMISSION."
+        }
         return "A SMALL TRACKPAD APPEARS ON SCREEN. TRY EACH GESTURE FOR REAL. UNDER A MINUTE."
     }
 
@@ -613,6 +656,7 @@ struct WelcomeStrip: View {
 }
 
 struct IssueStrip: View {
+    @EnvironmentObject var m: Model
     let issue: PanelView.Issue
     var title: String {
         switch issue {
@@ -630,7 +674,7 @@ struct IssueStrip: View {
     }
     var button: String {
         switch issue {
-        case .noAccess: "ALLOW →"
+        case .noAccess: m.askedAccess ? "SETTINGS →" : "ALLOW →"
         case .noTrackpad: "RETRY"
         case .unsupported: "UPDATES ↗"
         }
@@ -655,6 +699,7 @@ struct IssueStrip: View {
                 case .unsupported: NSWorkspace.shared.open(URL(string: "https://github.com/jinyang-ai/nook/releases")!)
                 }
             }
+            .modifier(Beckon(on: issue == .noAccess && !m.askedAccess))
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(N.red.opacity(0.7), lineWidth: 1))
@@ -662,6 +707,22 @@ struct IssueStrip: View {
 }
 
 /// Solid white capsule with black mono text. The one "do this" button style.
+/// A ring that breathes out from a button: "this is the one to press".
+struct Beckon: ViewModifier {
+    let on: Bool
+    @Environment(\.accessibilityReduceMotion) private var still
+    func body(content: Content) -> some View {
+        content.background {
+            if on, !still {
+                Pill().stroke(N.red, lineWidth: 1.5)
+                    .phaseAnimator([false, true]) { v, out in v.scaleEffect(x: out ? 1.22 : 1, y: out ? 1.7 : 1).opacity(out ? 0 : 0.9) }
+                        animation: { out in out ? .easeOut(duration: 1.3) : .linear(duration: 0.01) }
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
 struct InvertButton: View {
     let title: String
     let action: () -> Void

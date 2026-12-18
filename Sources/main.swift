@@ -55,15 +55,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if let err = Settings.reload() { HUD.shared.show(symbol: "exclamationmark.triangle", text: err) }
 
-        // First run: the panel explains things before macOS asks for Accessibility (see finishWelcome).
-        if Settings.config.welcomed {
-            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(opts)
-        }
+        // No bare system alert at launch: its "Open System Settings" button was easy to miss. The panel opens
+        // instead (below) with one ALLOW button, which asks macOS and opens the right list by itself.
         if !EventTap.install() {
             // Picks up the permission as soon as it is granted, no relaunch needed.
             tapRetry = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in
-                if !EventTap.install() { Model.remindSwitch(); return }
+                if !EventTap.install() { Model.nudge(); return }
                 do {
                     t.invalidate(); self?.tapRetry = nil
                     Model.awaitingSwitch = false
@@ -114,7 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             || (!Settings.config.welcomed && AXIsProcessTrusted() && Model.shared.trackpads > 0) // access is already there
         if lesson {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { Tutorial.shared.start() }
-        } else if !Settings.config.welcomed || CommandLine.arguments.contains("--open-panel") {
+        } else if !Settings.config.welcomed || !AXIsProcessTrusted() || CommandLine.arguments.contains("--open-panel") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.togglePanel() }
         }
     }
@@ -157,6 +154,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func togglePanel() {
         guard let button = status.button else { return }
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            if panel?.isOpen == true { panel?.close() }
+            PopupMenu.show([PopItem(title: "Edit Config…", symbol: "doc.text", action: { AppDelegate.editConfig() }),
+                            .separator,
+                            PopItem(title: "Quit Nook", action: { NSApp.terminate(nil) })])
+            return
+        }
         panel?.toggle(from: button)
     }
 

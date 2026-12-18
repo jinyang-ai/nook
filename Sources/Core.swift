@@ -347,9 +347,7 @@ final class Engine {
                 tracks[tc.id]?.slid = true
                 slidThisSequence = true
                 Shared.sliding = true
-                if let a = tr.anchor {
-                    DispatchQueue.main.async { CGWarpMouseCursorPosition(a); CGAssociateMouseAndMouseCursorPosition(1) }
-                }
+                if let a = tr.anchor { EventTap.pin(at: a) }
                 DispatchQueue.main.async { Haptic.grab() }
                 dlog("slide start \(edge)")
                 Actions.slide(edge, delta: Double(dy) * cfg.sensitivity, cfg)
@@ -360,6 +358,7 @@ final class Engine {
     func endSlide() {
         slide = nil
         Shared.sliding = false
+        EventTap.unpin()
         DispatchQueue.main.async { Audio.end(); Brightness.slideLevel = nil; Overscroll.reset() }
         dlog("slide end")
     }
@@ -754,10 +753,30 @@ enum Keys {
 enum EventTap {
     static var tap: CFMachPort?
     static var swallowUp = false
+    /// Where the cursor is held during a slide.
+    static var pinned: CGPoint?
+
+    /// Freeze the cursor where the finger landed: undo the few pixels it moved before the slide engaged,
+    /// detach it from the trackpad, and snap back on any move that still gets through.
+    static func pin(at p: CGPoint) {
+        DispatchQueue.main.async {
+            pinned = p
+            CGWarpMouseCursorPosition(p)
+            CGAssociateMouseAndMouseCursorPosition(0)
+            if let t = tap, !CGEvent.tapIsEnabled(tap: t) { CGEvent.tapEnable(tap: t, enable: true) }
+        }
+    }
+    static func unpin() {
+        DispatchQueue.main.async {
+            guard pinned != nil else { return }
+            pinned = nil
+            CGAssociateMouseAndMouseCursorPosition(1)
+        }
+    }
 
     static func install() -> Bool {
         if tap != nil { return true }
-        let types: [CGEventType] = [.mouseMoved, .leftMouseDown, .leftMouseUp, .keyDown]
+        let types: [CGEventType] = [.mouseMoved, .leftMouseDragged, .leftMouseDown, .leftMouseUp, .keyDown]
         let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
         guard let t = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
                                         eventsOfInterest: mask, callback: tapCallback, userInfo: nil) else { return false }
@@ -771,11 +790,15 @@ enum EventTap {
 let tapCallback: CGEventTapCallBack = { _, type, event, _ in
     switch type {
     case .tapDisabledByTimeout, .tapDisabledByUserInput:
+        Log.write("event tap was switched off by macOS (\(type == .tapDisabledByTimeout ? "timeout" : "user input")); re-enabled")
         if let t = EventTap.tap { CGEvent.tapEnable(tap: t, enable: true) }
     case .keyDown:
         Shared.lastKey = now()
-    case .mouseMoved:
-        if Shared.sliding { return nil }
+    case .mouseMoved, .leftMouseDragged:
+        if Shared.sliding {
+            if let p = EventTap.pinned { CGWarpMouseCursorPosition(p) }
+            return nil
+        }
     case .leftMouseDown:
         if Settings.config.swallowCornerClicks, now() - Shared.lastCornerTap < 0.2 {
             EventTap.swallowUp = true

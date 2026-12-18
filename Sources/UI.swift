@@ -158,6 +158,7 @@ final class Model: ObservableObject {
     @Published var brightness = 0.0
     @Published var focus = Focus.brightness
     @Published var askedAccess = false // ALLOW was pressed this launch
+    @Published var customizeHint = false // just after the walkthrough: the panel points at its corner labels
     @Published var accessibility = AXIsProcessTrusted()
     @Published var enabled = true
     @Published var editingCorners = false
@@ -416,7 +417,16 @@ struct PanelView: View {
                 LevelsSection()
             }.appear(1, shown)
             VStack(alignment: .leading, spacing: 10) {
-                SectionHead(index: "02", title: "TRACKPAD", note: "CLICK A LABEL")
+                SectionHead(index: "02", title: "TRACKPAD", note: m.customizeHint ? nil : "CLICK A LABEL")
+                if m.customizeHint {
+                    // Straight after the walkthrough: say, once, that every corner and edge can be changed here.
+                    HStack(spacing: 7) {
+                        Circle().fill(N.red).frame(width: 6, height: 6)
+                        Typed(text: "MAKE IT YOURS: CLICK ANY CORNER OR EDGE TO CHANGE IT")
+                            .font(N.mono(9.5, .medium)).tracking(0.8).lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 TrackpadMap().opacity(m.enabled ? 1 : 0.45)
             }.appear(2, shown)
             VStack(alignment: .leading, spacing: 10) {
@@ -710,16 +720,16 @@ struct IssueStrip: View {
 }
 
 /// Solid white capsule with black mono text. The one "do this" button style.
-/// A ring that breathes out from a button: "this is the one to press".
+/// A red ring that pulses just outside a button: "this is the one to press".
+/// It only fades, never moves or scales, so it always sits exactly on its button.
 struct Beckon: ViewModifier {
     let on: Bool
     @Environment(\.accessibilityReduceMotion) private var still
     func body(content: Content) -> some View {
-        content.background {
-            if on, !still {
-                Pill().stroke(N.red, lineWidth: 1.5)
-                    .phaseAnimator([false, true]) { v, out in v.scaleEffect(x: out ? 1.22 : 1, y: out ? 1.7 : 1).opacity(out ? 0 : 0.9) }
-                        animation: { out in out ? .easeOut(duration: 1.3) : .linear(duration: 0.01) }
+        content.overlay {
+            if on {
+                Pill().inset(by: -3.5).stroke(N.red, lineWidth: 1.4)
+                    .phaseAnimator([0.95, 0.15]) { v, p in v.opacity(still ? 0.95 : p) } animation: { _ in .easeInOut(duration: 0.75) }
                     .allowsHitTesting(false)
             }
         }
@@ -1083,6 +1093,7 @@ struct CornerTag: View {
             .contentShape(Capsule())
         }
         .buttonStyle(Squish(scale: 0.9))
+        .modifier(Beckon(on: m.customizeHint))
         .focusable(false)
         .onHover { hover = $0 }
         .help("\(corner.title) corner · double-tap runs “\(info.name)”. Click to change.")
@@ -1102,7 +1113,7 @@ struct CornerTag: View {
         if !choices.contains(where: { $0.id == current }) { choices.insert(info, at: 0) }
         PopupMenu.show([PopItem(title: "\(corner.title) corner · double-tap")] + [.separator] + choices.map { a in
             PopItem(title: a.name, symbol: a.symbol, checked: a.id == current) {
-                withAnimation(Theme.snappy) { m.update { $0.corners[corner.rawValue] = a.id } }
+                withAnimation(Theme.snappy) { m.update { $0.corners[corner.rawValue] = a.id }; m.customizeHint = false }
             }
         })
     }
@@ -1450,6 +1461,7 @@ final class PanelController {
         let work = DispatchWorkItem { [weak self] in
             self?.panel.orderOut(nil)
             Model.shared.panelShown = false // resets the entrance animations for next time
+            Model.shared.customizeHint = false
         }
         closing = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: work)

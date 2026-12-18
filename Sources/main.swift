@@ -422,6 +422,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-onboarding"), i + 1 < 
         (0.8, {
             check("Done closes the walkthrough", !lesson.isOpen && !Shared.tutorial)
             check("welcomed is saved to the config", m.welcomed && Settings.config.welcomed)
+            check("after Done the panel points at its corner labels", m.customizeHint)
             snap("12-everyday")
         }),
     ]

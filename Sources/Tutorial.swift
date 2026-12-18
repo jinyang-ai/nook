@@ -122,7 +122,8 @@ final class Tutorial: ObservableObject {
         Log.write("walkthrough started (\(steps.count) steps)")
     }
 
-    /// Done or Skip. Either way setup is over.
+    /// Done or Skip. Either way setup is over. After Done the menu bar panel opens, pointing at its corner labels:
+    /// this is where Nook lives, and where every corner and edge can be changed.
     func finish(skipped: Bool) {
         guard Shared.tutorial else { return }
         Shared.tutorial = false
@@ -137,7 +138,17 @@ final class Tutorial: ObservableObject {
             ctx.duration = 0.16
             p?.animator().alphaValue = 0
         }, completionHandler: { p?.orderOut(nil) })
-        if first, !Model.dryRun { HUD.shared.show(symbol: "menubar.arrow.up.rectangle", text: "Nook is in your menu bar") }
+        if !skipped {
+            Model.shared.customizeHint = true
+            if let d = NSApp.delegate as? AppDelegate, d.panel?.isOpen == false {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    Model.shared.customizeHint = true
+                    if let button = d.status.button { d.panel?.open(from: button) }
+                }
+            }
+        } else if first, !Model.dryRun {
+            HUD.shared.show(symbol: "menubar.arrow.up.rectangle", text: "Nook is in your menu bar")
+        }
     }
 
     // MARK: Gestures (main thread; the engine reports here while the walkthrough is up)

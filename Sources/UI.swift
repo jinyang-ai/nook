@@ -245,6 +245,16 @@ final class Model: ObservableObject {
     static func openAccessibilitySettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }
+
+    /// Ask macOS for Accessibility, then open the right Settings pane.
+    /// The ask is what puts Nook in that pane's list; without it the list opens with no Nook to switch on.
+    static func requestAccessibility() {
+        if !AXIsProcessTrusted() {
+            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(opts)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { openAccessibilitySettings() }
+    }
 }
 
 // MARK: - Interaction primitives
@@ -327,7 +337,9 @@ struct PanelView: View {
     enum Issue: Equatable { case unsupported, noTrackpad, noAccess }
     var issue: Issue? {
         if !Health.touch { return .unsupported }
-        return m.trackpads == 0 ? .noTrackpad : (!m.accessibility ? .noAccess : nil)
+        if m.trackpads == 0 { return .noTrackpad }
+        // During first-run setup, Accessibility is step 01 of the welcome, not a red warning.
+        return !m.accessibility && m.welcomed ? .noAccess : nil
     }
 
     var body: some View {
@@ -524,28 +536,51 @@ struct PowerChip: View {
     }
 }
 
-/// First run: what Nook does, with live checkmarks as you try each gesture.
+/// First run: three steps in the order they have to happen, each ticking itself off live.
+/// Accessibility comes first, because most corner actions do nothing without it.
 struct WelcomeStrip: View {
     @EnvironmentObject var m: Model
+    var allDone: Bool { m.accessibility && m.triedCorner && m.triedSlide }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("TRY IT").font(N.mono(10.5, .semibold)).tracking(1)
+                Text(allDone ? "ALL SET" : "SET UP · 3 STEPS").font(N.mono(10.5, .semibold)).tracking(1)
+                    .contentTransition(.opacity)
                 Spacer()
-                TextButton(m.triedCorner && m.triedSlide ? "DONE ✓" : "SKIP") { Model.shared.finishWelcome() }
+                TextButton(allDone ? "DONE ✓" : "SKIP") { Model.shared.finishWelcome() }
                     .padding(.trailing, -8)
             }
-            step("01", "DOUBLE-TAP ANY CORNER", done: m.triedCorner)
-            step("02", "SLIDE ONE FINGER UP AN EDGE", done: m.triedSlide)
-            Text("CLICK A LABEL BELOW TO CHANGE WHAT IT DOES")
+            HStack(spacing: 8) {
+                step("01", "ALLOW ACCESSIBILITY", done: m.accessibility)
+                if !m.accessibility {
+                    InvertButton("ALLOW →") { Model.requestAccessibility() }
+                }
+            }
+            .frame(height: 24)
+            step("02", "DOUBLE-TAP ANY CORNER", done: m.triedCorner)
+            step("03", "SLIDE ONE FINGER UP AN EDGE", done: m.triedSlide)
+            Text(hint)
                 .font(N.mono(8.5)).tracking(1).foregroundStyle(N.dim)
+                .contentTransition(.opacity)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
             .strokeBorder(N.ink.opacity(0.35), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [0.01, 4])))
-        .onChange(of: m.triedCorner && m.triedSlide) { _, both in
-            if both { DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { Model.shared.finishWelcome() } }
+        .animation(Theme.spring, value: m.accessibility)
+        .animation(Theme.snappy, value: allDone)
+        .onChange(of: allDone) { _, done in
+            if done { DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { Model.shared.finishWelcome() } }
         }
+    }
+
+    /// One line under the steps: always says what to do next.
+    var hint: String {
+        if allDone { return "NOOK LIVES IN YOUR MENU BAR. CLICK A LABEL BELOW TO CHANGE IT." }
+        if !m.accessibility { return "SWITCH NOOK ON IN THE LIST THAT OPENS. IT LETS NOOK PRESS PLAY, LOCK AND SHORTCUT KEYS." }
+        if !m.triedCorner { return "ON YOUR TRACKPAD: TAP TWICE, QUICKLY, RIGHT IN A CORNER." }
+        return "REST ONE FINGER ON THE LEFT OR RIGHT EDGE, THEN SLIDE UP."
     }
 
     func step(_ n: String, _ text: String, done: Bool) -> some View {
@@ -554,12 +589,14 @@ struct WelcomeStrip: View {
             Text(text).font(N.mono(9.5, .medium)).tracking(1).foregroundStyle(done ? N.dim : N.ink)
                 .strikethrough(done, color: N.dim)
             Spacer()
-            ZStack {
-                Circle().strokeBorder(N.ink.opacity(done ? 0 : 0.3), lineWidth: 1)
-                Circle().fill(done ? N.red : Color.clear).scaleEffect(done ? 1 : 0.2)
+            if done || text != "ALLOW ACCESSIBILITY" {
+                ZStack {
+                    Circle().strokeBorder(N.ink.opacity(done ? 0 : 0.3), lineWidth: 1)
+                    Circle().fill(done ? N.red : Color.clear).scaleEffect(done ? 1 : 0.2)
+                }
+                .frame(width: 9, height: 9)
+                .animation(.spring(response: 0.35, dampingFraction: 0.55), value: done)
             }
-            .frame(width: 9, height: 9)
-            .animation(.spring(response: 0.35, dampingFraction: 0.55), value: done)
         }
     }
 }
@@ -602,7 +639,7 @@ struct IssueStrip: View {
             Spacer(minLength: 0)
             InvertButton(button) {
                 switch issue {
-                case .noAccess: Model.openAccessibilitySettings()
+                case .noAccess: Model.requestAccessibility()
                 case .noTrackpad: AppDelegate.restartTouches()
                 case .unsupported: NSWorkspace.shared.open(URL(string: "https://github.com/jinyang-ai/nook/releases")!)
                 }
@@ -928,8 +965,11 @@ struct TrackpadMap: View {
                 }
                 .font(N.mono(8.5)).tracking(1.1).foregroundStyle(N.faint)
                 .allowsHitTesting(false)
+                // Two labels share a row: cap each at half of it so long names shrink instead of overlapping.
+                let tagMax = max(60, (g.size.width - 2 * (ew + 6) - 6) / 2)
                 ForEach(Corner.allCases, id: \.self) { c in
                     CornerTag(corner: c)
+                        .frame(maxWidth: tagMax, alignment: c.trailing ? .trailing : .leading)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: c.alignment)
                         .padding(.horizontal, ew + 6)
                         .padding(.vertical, 11)
@@ -976,7 +1016,7 @@ struct CornerTag: View {
     func label(_ info: ActionInfo, _ off: Bool) -> some View {
         HStack(spacing: 4) {
             Text(off ? "NONE" : info.name.uppercased())
-                .font(N.mono(9.5, .medium)).tracking(0.6).lineLimit(1).fixedSize()
+                .font(N.mono(9.5, .medium)).tracking(0.6).lineLimit(1).minimumScaleFactor(0.7)
                 .contentTransition(.opacity)
             Image(systemName: "chevron.down").font(.system(size: 6.5, weight: .heavy)).opacity(0.55)
         }

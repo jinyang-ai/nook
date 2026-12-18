@@ -68,6 +68,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     Model.shared.accessibility = true
                     Log.write("accessibility granted, event tap installed")
                     HUD.shared.show(symbol: "checkmark.circle.fill", text: "Accessibility allowed")
+                    // Mid-setup the panel closed when they clicked into System Settings: bring it back for step 02.
+                    if !Model.shared.welcomed, self?.panel?.isOpen == false { self?.togglePanel() }
                 }
             }
         }
@@ -114,6 +116,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Log.write("event tap was off; re-enabled")
             }
         }
+    }
+
+    /// Opening Nook again (Finder, Spotlight, Launchpad) while it runs shows the panel:
+    /// with no Dock icon or window, that is the only sign of life a new user gets.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if panel?.isOpen == false { togglePanel() }
+        return false
     }
 
     @objc func togglePanel() {

@@ -18,260 +18,353 @@
 :root {
   --paper: #f3f2ef;
   --ink: #111112;
-  --dim: rgba(17, 17, 18, .52);
+  --dim: rgba(17, 17, 18, .56);
   --faint: rgba(17, 17, 18, .14);
   --red: #de1c21;
-  --night: #0a0a0b;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
   --serif: ui-serif, "New York", Georgia, serif;
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  --nav: 60px;
+  /* The demo shrinks on short windows so the first fold always holds all of it. */
+  --sw: min(540px, 100%, calc((100svh - 200px) / .975));
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html { -webkit-font-smoothing: antialiased; scroll-behavior: smooth; }
 body {
-  overflow-x: hidden;
-  background: var(--paper);
-  color: var(--ink);
-  font-family: var(--sans);
-  background-image: radial-gradient(circle, rgba(17,17,18,.07) 1px, transparent 1.2px);
-  background-size: 16px 16px;
+  overflow-x: hidden; background: var(--paper); color: var(--ink); font-family: var(--sans);
+  background-image: radial-gradient(circle, rgba(17,17,18,.07) 1px, transparent 1.2px); background-size: 16px 16px;
 }
 a { color: inherit; }
-.mono { font-family: var(--mono); text-transform: uppercase; letter-spacing: .14em; }
-.wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+.wrap { max-width: 1160px; margin: 0 auto; padding: 0 28px; width: 100%; }
+.fold { min-height: 100svh; display: flex; flex-direction: column; }
 
 /* nav */
-nav { position: sticky; top: 0; z-index: 10; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-      background: color-mix(in srgb, var(--paper) 78%, transparent); border-bottom: 1px solid transparent; transition: border-color .2s; }
-nav.scrolled { border-bottom-color: var(--faint); }
-nav .wrap { display: flex; align-items: center; height: 64px; gap: 12px; }
+nav { height: var(--nav); flex: none; }
+nav .wrap { display: flex; align-items: center; height: 100%; gap: 10px; }
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; }
-.brand img { width: 30px; height: 30px; }
+.brand img { width: 28px; height: 28px; }
 .brand span { font-family: var(--serif); font-size: 22px; }
-nav .spacer { flex: 1; }
-.link { font-family: var(--mono); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; text-decoration: none;
+.spacer { flex: 1; }
+.link { font: 500 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; text-decoration: none;
         color: var(--dim); padding: 8px 10px; border-radius: 99px; transition: background .15s, color .15s; }
 .link:hover { background: var(--ink); color: var(--paper); }
-
 .btn { display: inline-flex; align-items: center; gap: 10px; background: var(--ink); color: var(--paper); text-decoration: none;
-       font-family: var(--mono); font-size: 13px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase;
+       font: 600 13px var(--mono); letter-spacing: .12em; text-transform: uppercase;
        height: 52px; padding: 0 26px; border-radius: 99px; transition: transform .15s cubic-bezier(.3,.7,.4,1.4), box-shadow .2s;
        box-shadow: 0 10px 30px -12px rgba(0,0,0,.45); }
 .btn:hover { transform: translateY(-1px) scale(1.02); box-shadow: 0 16px 36px -14px rgba(0,0,0,.5); }
 .btn:active { transform: scale(.97); }
 .btn svg { width: 16px; height: 16px; }
-.btn.small { height: 36px; padding: 0 16px; font-size: 11px; box-shadow: none; }
+.btn.small { height: 34px; padding: 0 15px; font-size: 11px; box-shadow: none; }
 .btn .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--red); }
 
-/* hero */
-.hero { text-align: center; padding: 72px 0 40px; }
-.eyebrow { font-family: var(--mono); font-size: 11px; letter-spacing: .2em; color: var(--dim); display: inline-flex; gap: 8px; align-items: center; }
-.eyebrow i { width: 6px; height: 6px; border-radius: 50%; background: var(--red); display: inline-block; animation: breathe 2.2s ease-in-out infinite; }
+/* fold one */
+.hero { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 540px); gap: 64px; align-items: center; padding-bottom: 28px; }
+.eyebrow { font: 500 11px var(--mono); letter-spacing: .2em; text-transform: uppercase; color: var(--dim); display: inline-flex; gap: 8px; align-items: center; }
+.eyebrow i { width: 6px; height: 6px; border-radius: 50%; background: var(--red); animation: breathe 2.2s ease-in-out infinite; }
 @keyframes breathe { 50% { opacity: .3; } }
-h1 { font-family: var(--serif); font-weight: 400; font-size: clamp(48px, 8.4vw, 104px); line-height: .98; letter-spacing: -.02em; margin: 22px 0 22px; }
+h1 { font-family: var(--serif); font-weight: 400; font-size: clamp(44px, 5.6vw, 80px); line-height: .98; letter-spacing: -.02em; margin: 20px 0; }
 h1 em { font-style: normal; position: relative; white-space: nowrap; }
 h1 em::after { content: ""; position: absolute; left: 2%; right: 2%; bottom: -.04em; height: .09em;
   background: radial-gradient(circle, var(--red) 46%, transparent 52%) 0 50% / .16em .09em repeat-x; }
-.lede { font-size: clamp(17px, 2vw, 20px); line-height: 1.5; color: var(--dim); max-width: 560px; margin: 0 auto 34px; }
+.lede { font-size: clamp(16px, 1.5vw, 19px); line-height: 1.5; color: var(--dim); max-width: 470px; margin-bottom: 30px; }
 .lede b { color: var(--ink); font-weight: 600; }
-.cta { display: flex; flex-direction: column; align-items: center; gap: 14px; }
-.meta { font-family: var(--mono); font-size: 10.5px; letter-spacing: .16em; color: var(--dim); text-transform: uppercase; }
+.cta { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
+.meta { font: 500 10.5px var(--mono); letter-spacing: .16em; color: var(--dim); text-transform: uppercase; }
 
-/* demo: a MacBook you can touch */
-.demo { margin: 60px auto 0; max-width: 700px; }
-.mac { position: relative; }
-.screen { position: relative; aspect-ratio: 16 / 10; border-radius: 22px 22px 6px 6px; background: #000; padding: 12px 12px 0;
-          box-shadow: 0 0 0 1.5px #2a2a2d inset, 0 40px 80px -40px rgba(0,0,0,.5); }
-.display { position: relative; height: 100%; border-radius: 12px 12px 0 0; overflow: hidden; background: #101012; transition: filter .08s linear; }
+/* the Mac: screen, notch HUD, trackpad. Sizes inside the screen are the app's own points. */
+.demo { display: flex; flex-direction: column; align-items: center; }
+.mac { width: var(--sw); }
+.screen { background: #000; padding: 10px 10px 0; border-radius: 20px 20px 5px 5px; box-shadow: 0 0 0 1.5px #2a2a2d inset, 0 40px 80px -40px rgba(0,0,0,.5); }
+.display { position: relative; aspect-ratio: 16 / 10; border-radius: 11px 11px 0 0; overflow: hidden; background: #101012; }
+.ui { position: absolute; inset: 0; }
+.lit { position: absolute; inset: 0; transition: filter .08s linear; }
 .wall { position: absolute; inset: 0;
-  background:
-    radial-gradient(70% 70% at 18% 100%, rgba(222,28,33,.55), transparent 70%),
+  background: radial-gradient(70% 70% at 18% 100%, rgba(222,28,33,.55), transparent 70%),
     radial-gradient(60% 70% at 92% 8%, rgba(255,255,255,.22), transparent 65%),
-    radial-gradient(80% 60% at 60% 60%, rgba(120,120,130,.18), transparent 70%),
-    #121214;
-}
+    radial-gradient(80% 60% at 60% 60%, rgba(120,120,130,.18), transparent 70%), #121214; }
 .wall::after { content: ""; position: absolute; inset: 0;
   background-image: radial-gradient(circle, rgba(255,255,255,.09) 1px, transparent 1.3px); background-size: 14px 14px; }
-.menubar { position: absolute; top: 0; left: 0; right: 0; height: 26px; display: flex; align-items: center; justify-content: flex-end;
-           gap: 14px; padding: 0 14px; font: 600 11px var(--sans); color: rgba(255,255,255,.9); background: rgba(0,0,0,.18); }
-.menubar .apple { position: absolute; left: 14px; width: 11px; height: 13px; fill: rgba(255,255,255,.9); }
-.menubar svg.nookicon { width: 20px; height: 16px; }
-.notch { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 17%; height: 26px; background: #000;
-         border-radius: 0 0 10px 10px; z-index: 3; }
-.hud { position: absolute; top: 0; left: 50%; width: 27%; min-width: 210px; z-index: 2; background: #000; color: #fff;
-       border-radius: 0 0 18px 18px; transform: translateX(-50%) scaleY(.35) scaleX(.82); transform-origin: top; opacity: 0;
-       transition: transform .32s cubic-bezier(.3,.8,.35,1.25), opacity .18s; padding: 30px 16px 11px;
-       display: flex; align-items: center; gap: 10px; height: 64px; }
-.hud.on { transform: translateX(-50%) scale(1); opacity: 1; }
-.hud .glyph { width: 18px; height: 18px; flex: none; }
-.hud .bar { display: flex; gap: 3.2px; flex: 1; justify-content: center; }
-.hud .bar i { width: 5px; height: 5px; border-radius: 50%; background: rgba(255,255,255,.16); transition: background .1s, box-shadow .1s; }
-.hud .bar i.l { background: #fff; box-shadow: 0 0 4px rgba(255,255,255,.55); }
-.hud .num { font: 600 12px var(--mono); width: 26px; text-align: right; }
-.hud .txt { font: 600 11px var(--mono); letter-spacing: .16em; flex: 1; text-align: center; }
-.flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 4; }
-.flash.go { animation: flash .5s ease-out; }
-@keyframes flash { 0% { opacity: .85; } 100% { opacity: 0; } }
-.lockveil { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; z-index: 4; transition: opacity .35s;
-            display: grid; place-items: center; color: #fff; font: 300 44px var(--sans); }
-.lockveil.on { opacity: .92; }
-.deck { position: relative; height: 16px; margin: 0 -3%; background: linear-gradient(#cfcfd3, #a9a9ae); border-radius: 2px 2px 18px 18px;
-        box-shadow: 0 30px 60px -30px rgba(0,0,0,.55); }
-.deck::before { content: ""; position: absolute; left: 50%; top: 0; width: 14%; height: 6px; transform: translateX(-50%);
-                background: #9c9ca1; border-radius: 0 0 8px 8px; }
+.menubar { position: absolute; top: 0; left: 0; right: 0; height: 32px; display: flex; align-items: center; gap: 14px; padding: 0 14px;
+           font: 500 12px var(--sans); color: rgba(255,255,255,.92); background: rgba(0,0,0,.2); }
+.menubar svg.apple { width: 12px; height: 14px; fill: currentColor; }
+.menubar b { font-weight: 700; }
+.menubar .nookicon { width: 20px; height: 16px; transition: opacity .2s; }
+.notch { position: absolute; top: 0; left: 50%; width: 200px; height: 32px; margin-left: -100px; background: #000; border-radius: 0 0 9px 9px; z-index: 3; }
 
-.pad-wrap { margin: 26px auto 0; max-width: 400px; }
-.pad { position: relative; aspect-ratio: 1.6; border-radius: 22px; background: #e7e6e2; touch-action: none; cursor: pointer; user-select: none;
-       box-shadow: inset 0 0 0 1px rgba(0,0,0,.06), 0 1px 0 rgba(255,255,255,.8), 0 20px 40px -26px rgba(0,0,0,.4); }
-.pad::before { content: ""; position: absolute; inset: 7px; border-radius: 16px;
-  background-image: radial-gradient(circle, rgba(17,17,18,.28) 1.1px, transparent 1.4px); background-size: 9px 9px;
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; padding: 2px; }
+/* notch HUD: same shape, sizes and motion as HUDView in the app */
+.hud { position: absolute; top: 0; left: 50%; width: 216px; height: 66px; margin-left: -108px; z-index: 2; color: #fff;
+       transform-origin: 50% 0; transform: scale(.82, .35); opacity: 0; transition: transform .18s ease-in, opacity .18s ease-in; }
+.hud.on { opacity: 1; transform: scale(calc(1 + .05 * var(--st, 0)), calc(1 + .14 * var(--st, 0)));
+          transition: transform .42s cubic-bezier(.3, 1.45, .5, 1), opacity .1s; }
+.hud.pull { transition: transform .08s linear; }
+.hud > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hud .row { position: absolute; left: 22px; right: 22px; top: 32px; height: 30px; display: flex; align-items: center; gap: 10px; }
+.hud .sf { width: 16px; height: 14px; flex: none; opacity: .9; }
+.hud .sf.bump { animation: bump .4s cubic-bezier(.3, 1.6, .5, 1); }
+@keyframes bump { 40% { transform: scale(1.35); } }
+.hud .dots { flex: 1; display: flex; }
+.hud .dots i { flex: 1; display: grid; place-items: center; }
+.hud .dots i::before { content: ""; width: 4.5px; height: 4.5px; border-radius: 50%; background: rgba(255,255,255,.16); transition: background .08s, box-shadow .08s; }
+.hud .dots i.l::before { background: #fff; box-shadow: 0 0 calc(2.5px + 3px * var(--st, 0)) rgba(255,255,255,calc(.5 + .4 * var(--st, 0))); }
+.hud .num { width: 24px; text-align: right; font: 600 11px var(--mono); opacity: .85; font-variant-numeric: tabular-nums; }
+.hud .txt { font: 500 10px var(--mono); letter-spacing: .08em; opacity: .9; white-space: nowrap; animation: txtin .2s ease-out both; }
+@keyframes txtin { from { opacity: 0; transform: translateY(3px); } }
+.glyph { position: relative; width: 27px; height: 21px; flex: none; filter: drop-shadow(0 0 2px rgba(255,255,255,.35)); }
+.glyph i { position: absolute; width: 2.4px; height: 2.4px; border-radius: 50%; background: #fff; animation: fly .36s cubic-bezier(.3, 1.5, .5, 1) both; }
+@keyframes fly { from { opacity: 0; transform: translate(var(--sx), var(--sy)) scale(.2); } }
+
+.player { position: absolute; left: 14px; bottom: 14px; display: flex; align-items: center; gap: 9px; padding: 8px 12px 8px 10px;
+          border-radius: 12px; background: rgba(255,255,255,.1); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+          color: #fff; font: 500 10px var(--mono); letter-spacing: .1em; }
+.eq { display: flex; align-items: flex-end; gap: 2px; height: 14px; transform-origin: bottom; transition: transform .12s; }
+.eq i { width: 3px; height: 100%; border-radius: 2px; background: #fff; transform-origin: bottom; transform: scaleY(.18); }
+.playing .eq i { animation: eq .9s ease-in-out infinite; }
+.playing .eq i:nth-child(2) { animation-duration: .7s; animation-delay: -.3s; }
+.playing .eq i:nth-child(3) { animation-duration: 1.1s; animation-delay: -.5s; }
+.playing .eq i:nth-child(4) { animation-duration: .8s; animation-delay: -.1s; }
+@keyframes eq { 0%, 100% { transform: scaleY(.25); } 50% { transform: scaleY(1); } }
+.sel { position: absolute; left: 34%; top: 34%; width: 0; height: 0; border: 1px dashed rgba(255,255,255,.9); background: rgba(255,255,255,.08); opacity: 0; z-index: 1; }
+.sel.go { animation: sel 1s ease-out; }
+@keyframes sel { 0% { opacity: 1; width: 0; height: 0; } 55% { opacity: 1; width: 36%; height: 38%; background: rgba(255,255,255,.08); }
+                 68% { opacity: 1; width: 36%; height: 38%; background: rgba(255,255,255,.8); } 100% { opacity: 0; width: 36%; height: 38%; } }
+.lockveil { position: absolute; inset: 0; z-index: 4; background: rgba(0,0,0,.9); color: #fff; opacity: 0; pointer-events: none; transition: opacity .3s;
+            display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
+.lockveil.on { opacity: 1; }
+.lockveil b { font: 300 46px var(--sans); }
+.lockveil span { font: 500 10px var(--mono); letter-spacing: .16em; opacity: .6; }
+.deck { height: 14px; margin: 0 -3%; background: linear-gradient(#cfcfd3, #a9a9ae); border-radius: 2px 2px 16px 16px; box-shadow: 0 30px 60px -30px rgba(0,0,0,.55); position: relative; }
+.deck::before { content: ""; position: absolute; left: 50%; top: 0; width: 14%; height: 5px; transform: translateX(-50%); background: #9c9ca1; border-radius: 0 0 8px 8px; }
+
+.pad { position: relative; width: calc(var(--sw) * .56); aspect-ratio: 1.6; margin-top: 22px; border-radius: 20px; background: #e7e6e2;
+       touch-action: none; cursor: pointer; user-select: none; -webkit-user-select: none;
+       box-shadow: inset 0 0 0 1px rgba(0,0,0,.06), 0 1px 0 rgba(255,255,255,.8), 0 20px 40px -26px rgba(0,0,0,.4); transition: opacity .25s; }
+.paused .pad { opacity: .55; }
 .zone { position: absolute; display: flex; align-items: center; justify-content: center; pointer-events: none; }
-.zone.c { width: 24%; height: 25%; }
-.zone.c span { font: 600 9.5px var(--mono); letter-spacing: .14em; color: rgba(17,17,18,.42); padding: 6px 9px; border-radius: 99px;
+.zone.c { width: 26%; height: 27%; }
+.zone.c span { font: 600 9px var(--mono); letter-spacing: .14em; color: rgba(17,17,18,.42); padding: 5px 8px; border-radius: 99px;
                transition: background .15s, color .15s, transform .25s cubic-bezier(.3,.8,.4,1.5); white-space: nowrap; }
 .zone.c.armed span { background: rgba(17,17,18,.1); color: var(--ink); transform: scale(1.06); }
 .zone.c.fire span { background: var(--red); color: #fff; transform: scale(1.1); }
 .zone.tl { left: 0; top: 0; } .zone.tr { right: 0; top: 0; } .zone.bl { left: 0; bottom: 0; } .zone.br { right: 0; bottom: 0; }
-.zone.e { top: 25%; bottom: 25%; width: 10%; }
-.zone.e::before { content: ""; position: absolute; top: 8%; bottom: 8%; left: 50%; width: 0; border-left: 1.5px dotted rgba(17,17,18,.25); }
-.zone.e span { background: #e7e6e2; position: relative; padding: 6px 0; }
-.zone.e.active::before { border-left-color: var(--ink); }
-.zone.e span { writing-mode: vertical-rl; font: 600 9px var(--mono); letter-spacing: .2em; color: rgba(17,17,18,.38); }
-.zone.e.active { background: rgba(17,17,18,.06); border-radius: 12px; }
-.zone.e.active span { color: var(--ink); }
+.zone.e { top: 27%; bottom: 27%; width: 12%; border-radius: 12px; transition: background .15s; }
+.zone.e::before { content: ""; position: absolute; top: 4%; bottom: 4%; left: 50%; border-left: 1.5px dotted rgba(17,17,18,.25); }
+.zone.e span { position: relative; background: #e7e6e2; padding: 5px 0; writing-mode: vertical-rl; font: 600 8.5px var(--mono); letter-spacing: .2em; color: rgba(17,17,18,.38); }
+.zone.e.active { background: rgba(17,17,18,.07); }
+.zone.e.active span { color: var(--ink); background: transparent; }
 .zone.l { left: 2%; } .zone.l span { transform: rotate(180deg); } .zone.r { right: 2%; }
 .finger { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; pointer-events: none;
           background: radial-gradient(circle at 40% 35%, rgba(255,255,255,.9), rgba(220,220,224,.85));
-          box-shadow: 0 6px 16px -6px rgba(0,0,0,.45), inset 0 0 0 1px rgba(0,0,0,.08); opacity: 0; transform: scale(.7);
-          transition: opacity .15s, transform .12s; }
+          box-shadow: 0 6px 16px -6px rgba(0,0,0,.45), inset 0 0 0 1px rgba(0,0,0,.08); opacity: 0; transform: scale(.7); transition: opacity .15s, transform .12s; }
 .finger.on { opacity: 1; transform: scale(1); }
 .finger.press { transform: scale(.86); }
-.ripple { position: absolute; width: 60px; height: 60px; margin: -30px 0 0 -30px; border-radius: 50%; border: 1.5px solid var(--ink);
-          pointer-events: none; animation: ripple .5s ease-out forwards; }
+.ripple { position: absolute; width: 60px; height: 60px; margin: -30px 0 0 -30px; border-radius: 50%; border: 1.5px solid var(--ink); pointer-events: none; animation: ripple .5s ease-out forwards; }
 @keyframes ripple { from { transform: scale(.3); opacity: .5; } to { transform: scale(1.2); opacity: 0; } }
-.hint { text-align: center; margin-top: 18px; font: 600 10.5px var(--mono); letter-spacing: .18em; color: var(--dim); min-height: 1em; transition: opacity .2s; }
+.hint { margin-top: 14px; font: 600 10.5px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--dim); min-height: 1.2em; text-align: center; }
 .hint b { color: var(--ink); }
 
-/* sections */
-section.wrap { padding-top: 120px; }
-.kicker { font: 500 11px var(--mono); letter-spacing: .2em; text-transform: uppercase; color: var(--dim); display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+/* fold two */
+.two { border-top: 1px solid var(--faint); }
+.two .wrap.cols { flex: 1; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 88px; align-items: center; justify-content: center; padding-top: 28px; padding-bottom: 20px; }
+.kicker { font: 500 11px var(--mono); letter-spacing: .2em; text-transform: uppercase; color: var(--dim); display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
 .kicker::after { content: ""; flex: 1; height: 1px; background: var(--faint); }
-h2 { font-family: var(--serif); font-weight: 400; font-size: clamp(36px, 5vw, 58px); line-height: 1.02; letter-spacing: -.015em; max-width: 720px; }
-h2 + p { color: var(--dim); font-size: 18px; line-height: 1.55; max-width: 560px; margin-top: 18px; }
-
-.panels { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 54px; align-items: start; }
-.panels figure { position: relative; }
-.panels img { width: 100%; max-width: 340px; display: block; margin: 0 auto; border-radius: 22px;
-              box-shadow: 0 40px 70px -40px rgba(0,0,0,.55), 0 0 0 1px rgba(0,0,0,.06); }
-.panels figure:nth-child(2) { margin-top: 70px; }
-.panels figcaption { text-align: center; margin-top: 16px; font: 500 10.5px var(--mono); letter-spacing: .18em; color: var(--dim); }
-
-.grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--faint); border: 1px solid var(--faint);
-        border-radius: 20px; overflow: hidden; margin-top: 54px; }
-.cell { background: var(--paper); padding: 30px 24px 28px; min-height: 196px; display: flex; flex-direction: column; gap: 16px; transition: background .2s; }
-.cell:hover { background: #ecebe7; }
-.cell svg { width: 44px; height: 44px; }
-.cell h3 { font: 600 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; }
-.cell p { font-size: 14.5px; line-height: 1.5; color: var(--dim); margin-top: -8px; }
-
-.steps { list-style: none; counter-reset: s; display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; margin-top: 54px; }
-.steps li { min-width: 0; counter-increment: s; border-top: 1.5px solid var(--ink); padding-top: 16px; font-size: 15px; line-height: 1.5; color: var(--dim); }
-.steps li::before { content: "0" counter(s); display: block; font: 600 11px var(--mono); letter-spacing: .16em; color: var(--ink); margin-bottom: 12px; }
+.kicker i { width: 6px; height: 6px; border-radius: 50%; background: var(--red); display: none; }
+.dl .kicker i { display: block; animation: breathe 1.4s ease-in-out infinite; }
+h2 { font-family: var(--serif); font-weight: 400; font-size: clamp(30px, 3vw, 40px); line-height: 1.05; letter-spacing: -.015em; }
+.install { max-width: 560px; }
+.steps { list-style: none; margin-top: 22px; }
+.steps li { display: grid; grid-template-columns: 30px minmax(0, 1fr) 16px; gap: 0 8px; align-items: start; padding: 13px 0; border-top: 1px solid var(--faint);
+            font-size: 15px; line-height: 1.45; color: var(--dim); cursor: pointer; transition: opacity .2s; }
+.steps li:last-child { border-bottom: 1px solid var(--faint); }
+.steps .n { font: 600 11px var(--mono); letter-spacing: .12em; color: var(--ink); padding-top: 3px; }
 .steps b { color: var(--ink); font-weight: 600; }
-.code { margin-top: 12px; display: flex; align-items: center; gap: 8px; background: var(--night); color: #eee; border-radius: 12px;
-        padding: 10px 10px 10px 14px; font: 12px var(--mono); }
+.steps .tick { width: 10px; height: 10px; margin-top: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(17,17,18,.3); position: relative; }
+.steps .tick::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--red); transform: scale(.2); opacity: 0; transition: transform .35s cubic-bezier(.3,1.7,.5,1), opacity .15s; }
+.steps li.done .tick { box-shadow: none; }
+.steps li.done .tick::after { transform: scale(1); opacity: 1; }
+.steps li.done > div { opacity: .5; }
+.steps li.done b { text-decoration: line-through; }
+.steps li.now .n { color: var(--red); }
+.code { margin-top: 9px; display: flex; align-items: center; gap: 8px; background: #0a0a0b; color: #eee; border-radius: 11px; padding: 8px 8px 8px 13px; font: 12px var(--mono); cursor: default; }
 .code code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
-.code button { flex: none; font: 600 10px var(--mono); letter-spacing: .14em; background: #fff; color: #000; border: 0; border-radius: 99px;
-               padding: 7px 11px; cursor: pointer; transition: transform .12s; }
+.code button { flex: none; font: 600 10px var(--mono); letter-spacing: .14em; background: #fff; color: #000; border-radius: 99px; padding: 7px 11px; transition: transform .12s; }
 .code button:active { transform: scale(.93); }
-
-.faq { margin-top: 44px; border-top: 1px solid var(--faint); }
-.faq details { border-bottom: 1px solid var(--faint); }
-.faq summary { list-style: none; cursor: pointer; padding: 22px 0; display: flex; justify-content: space-between; align-items: center;
-               font-size: 18px; font-weight: 500; }
-.faq summary::-webkit-details-marker { display: none; }
-.faq summary::after { content: "+"; font: 400 22px var(--mono); color: var(--dim); transition: transform .25s; }
-.faq details[open] summary::after { transform: rotate(45deg); }
-.faq details p { color: var(--dim); font-size: 16px; line-height: 1.6; padding: 0 0 24px; max-width: 720px; }
-
-.final { text-align: center; padding: 140px 0 120px; }
-.final h2 { margin: 0 auto 34px; }
-footer { border-top: 1px solid var(--faint); }
-footer .wrap { display: flex; justify-content: space-between; align-items: center; height: 72px; font: 500 10.5px var(--mono);
-               letter-spacing: .16em; color: var(--dim); text-transform: uppercase; }
+.facts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 28px; margin-top: 22px; }
+.facts dt { font: 600 10.5px var(--mono); letter-spacing: .16em; text-transform: uppercase; margin-bottom: 4px; }
+.facts dd { font-size: 13.5px; line-height: 1.45; color: var(--dim); }
+footer { flex: none; border-top: 1px solid var(--faint); }
+footer .wrap { display: flex; justify-content: space-between; align-items: center; height: 52px; font: 500 10.5px var(--mono); letter-spacing: .16em; color: var(--dim); text-transform: uppercase; }
 footer a { text-decoration: none; transition: color .15s; }
 footer a:hover { color: var(--ink); }
 
-/* reveal on scroll */
-.rv { opacity: 0; transform: translateY(14px); transition: opacity .7s ease, transform .7s cubic-bezier(.2,.7,.2,1); }
-.rv.in { opacity: 1; transform: none; }
+/* the panel, rebuilt from the app's own measurements (PanelView in Sources/UI.swift) */
+.panelcol { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.panelfit { position: relative; }
+.np { --i: 255,255,255; --ink2: #fff; --pp: #09090a; --well: #000; --pdim: rgba(255,255,255,.42); --pfaint: rgba(255,255,255,.18);
+      position: absolute; left: 0; top: 0; transform-origin: 0 0; transform: scale(var(--pz, 1));
+      width: 340px; padding: 18px 16px 14px; border-radius: 22px; display: flex; flex-direction: column; gap: 18px;
+      color: var(--ink2); background: var(--pp); font-family: var(--mono); user-select: none; -webkit-user-select: none;
+      background-image: radial-gradient(circle, rgba(var(--i), .07) .7px, transparent 1px); background-size: 11px 11px; background-position: 0 0;
+      box-shadow: inset 0 0 0 1px rgba(var(--i), .12), 0 50px 80px -40px rgba(0,0,0,.55), 0 12px 30px -18px rgba(0,0,0,.4);
+      transition: background-color .25s, color .25s; }
+.np[data-theme="light"] { --i: 18,18,18; --ink2: #121212; --pp: #f3f2ef; --well: #e6e5e2; --pdim: rgba(0,0,0,.5); --pfaint: rgba(0,0,0,.26); }
+.np-head { display: flex; align-items: center; justify-content: space-between; }
+.np-title { font: 400 24px var(--serif); line-height: 1.15; }
+.np-tag { font-size: 9.5px; letter-spacing: 1.2px; color: var(--pdim); margin-top: 3px; }
+.chip { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 12px; border-radius: 99px; background: rgba(var(--i), .08);
+        box-shadow: inset 0 0 0 1px rgba(var(--i), .18); font: 600 11px var(--mono); letter-spacing: 1.5px; color: var(--ink2); transition: background .12s, color .12s, transform .15s; }
+.chip:hover { background: var(--ink2); color: var(--pp); }
+.chip:active { transform: scale(.92); }
+.chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--red); animation: chip 2.2s ease-in-out infinite; }
+@keyframes chip { 50% { opacity: .45; } }
+.chip.off i { background: none; box-shadow: inset 0 0 0 1px var(--pdim); animation: none; }
+.sec { display: flex; flex-direction: column; gap: 10px; }
+.sh { display: flex; align-items: center; gap: 8px; font-size: 9.5px; font-weight: 500; letter-spacing: 1.3px; color: var(--pdim); }
+.sh u { text-decoration: none; color: var(--pfaint); }
+.sh hr { flex: 1; border: 0; height: 1px; background: rgba(var(--i), .1); }
+.dials { display: flex; gap: 14px; }
+.dial { flex: 1; display: flex; flex-direction: column; gap: 9px; }
+.face { width: 147px; height: 147px; border-radius: 50%; background: var(--well); box-shadow: inset 0 0 0 1px rgba(var(--i), .12); padding: 9px; cursor: ns-resize; touch-action: none;
+        transition: transform .22s cubic-bezier(.3,1.5,.5,1), box-shadow .15s, background-color .25s; }
+.face:hover { box-shadow: inset 0 0 0 1px rgba(var(--i), .28); }
+.face.active { transform: scale(1.025); box-shadow: inset 0 0 0 1px rgba(var(--i), .5); }
+.face canvas { width: 129px; height: 129px; display: block; }
+.dial-l { display: flex; justify-content: space-between; padding: 0 4px; font-size: 9.5px; font-weight: 500; letter-spacing: 1.1px; color: var(--pdim); }
+.dial-l span:last-child { color: var(--pfaint); }
+.map { position: relative; height: 150px; border-radius: 18px; background: rgba(var(--i), .025); transition: opacity .25s; }
+.np.off .map { opacity: .45; }
+.map > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.map > svg rect { fill: none; stroke: rgba(var(--i), .45); stroke-width: 1.8; stroke-linecap: round; stroke-dasharray: .01 5.5; }
+.edge { position: absolute; top: 6px; bottom: 6px; width: 37px; border-radius: 14px; background: rgba(var(--i), .05); display: grid; place-items: center; color: var(--pdim); transition: background .12s, color .12s; }
+.edge:hover, .edge.active { background: rgba(var(--i), .12); color: var(--ink2); }
+.edge.le { left: 6px; } .edge.re { right: 6px; }
+.edge span { position: absolute; left: 50%; top: 50%; display: flex; align-items: center; gap: 5px; font-size: 9px; font-weight: 500; letter-spacing: 1.2px; white-space: nowrap; }
+.edge.le span { transform: translate(-50%, -50%) rotate(-90deg); } .edge.re span { transform: translate(-50%, -50%) rotate(90deg); }
+.edge svg { width: 9px; height: 9px; flex: none; }
+.edge.le svg { transform: rotate(90deg); } .edge.re svg { transform: rotate(-90deg); }
+.map-c { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 8.5px; letter-spacing: 1.1px; color: var(--pfaint); pointer-events: none; }
+.tag { position: absolute; height: 24px; padding: 0 9px; border-radius: 99px; display: flex; align-items: center; gap: 5px; white-space: nowrap;
+       font-size: 9.5px; font-weight: 500; letter-spacing: .6px; color: var(--ink2); background: rgba(var(--i), .07); box-shadow: inset 0 0 0 1px rgba(var(--i), .14);
+       transition: background .12s, color .12s, transform .3s cubic-bezier(.3,1.9,.5,1), box-shadow .12s; }
+.tag:hover { background: var(--ink2); color: var(--pp); box-shadow: none; }
+.tag.flash { background: var(--red); color: #fff; box-shadow: none; transform: scale(1.1); }
+.tag.tl { left: 43px; top: 11px; } .tag.tr { right: 43px; top: 11px; } .tag.bl { left: 43px; bottom: 11px; } .tag.br { right: 43px; bottom: 11px; }
+.tag.tr { font-size: 8px; letter-spacing: .3px; } /* the app shrinks the longer label of a row to fit */
+.tag .ar { font-size: 8px; font-weight: 700; opacity: .6; }
+.tag svg { width: 7px; height: 7px; opacity: .55; }
+.rows { display: flex; flex-direction: column; }
+.srow { height: 36px; display: flex; align-items: center; gap: 12px; font-size: 10.5px; font-weight: 500; letter-spacing: 1px;
+        background: radial-gradient(circle, rgba(var(--i), .16) .6px, transparent .8px) 1px 100% / 4px 1.2px repeat-x; }
+.srow:last-child { background: none; }
+.srow > span:first-child { flex: 1; }
+.srow .val { width: 36px; text-align: right; color: var(--pdim); }
+.seg { display: flex; padding: 2px; border-radius: 99px; box-shadow: inset 0 0 0 1px rgba(var(--i), .18); }
+.seg button { height: 20px; padding: 0 10px; border-radius: 99px; font: 600 9px var(--mono); letter-spacing: 1px; color: var(--pdim); transition: background .2s, color .2s; }
+.seg button.sel-on { background: var(--ink2); color: var(--pp); }
+.dslider { display: flex; align-items: center; width: 138px; height: 20px; cursor: pointer; }
+.dslider i { flex: 1; display: grid; place-items: center; height: 100%; }
+.dslider i::before { content: ""; width: 3.5px; height: 3.5px; border-radius: 50%; background: rgba(var(--i), .18); transition: all .15s; }
+.dslider i.l::before { background: var(--ink2); }
+.dslider i.h::before { width: 6.5px; height: 6.5px; }
+.sw { display: flex; align-items: center; gap: 8px; font: 600 9.5px var(--mono); letter-spacing: 1px; color: var(--ink2); }
+.sw i { width: 31px; height: 16px; border-radius: 99px; background: var(--ink2); position: relative; transition: background .2s; }
+.sw i::after { content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--pp); transition: right .22s cubic-bezier(.3,1.5,.5,1), background .2s; }
+.sw.off { color: var(--pdim); }
+.sw.off i { background: rgba(var(--i), .14); }
+.sw.off i::after { right: 19px; background: var(--pdim); }
+.np-foot { display: flex; justify-content: space-between; align-items: center; height: 22px; font-size: 9.5px; font-weight: 500; letter-spacing: 1.2px; color: var(--pdim); }
+.np-foot > span:first-child { display: flex; gap: 20px; }
+.np-foot > span:last-child { font-size: 8.5px; letter-spacing: 1px; color: rgba(var(--i), .22); }
+.cap { font: 500 10.5px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--dim); text-align: center; }
+.cap b { color: var(--ink); }
 
-@media (max-width: 860px) {
-  .grid { grid-template-columns: 1fr 1fr; }
-  .steps { grid-template-columns: 1fr 1fr; }
+@media (max-width: 960px) {
+  :root { --sw: min(540px, 100%); }
+  .hero { grid-template-columns: minmax(0, 1fr); gap: 34px; text-align: center; padding-top: 20px; }
+  .lede { margin-left: auto; margin-right: auto; }
+  .cta { align-items: center; }
+  .two .wrap.cols { grid-template-columns: minmax(0, 1fr); gap: 40px; justify-items: center; }
 }
-@media (max-width: 600px) {
-  nav .link.hide-s { display: none; }
-  .hero { padding-top: 48px; }
-  .panels { grid-template-columns: 1fr; }
-  .panels figure:nth-child(2) { margin-top: 0; }
-  .grid, .steps { grid-template-columns: 1fr; }
-  .cell { min-height: 0; }
-  .hud { min-width: 170px; padding: 28px 12px 10px; height: 58px; }
-  .menubar .time { display: none; }
-  footer .wrap { flex-direction: column; justify-content: center; gap: 10px; height: 110px; }
+@media (max-width: 700px) {
+  .wrap { padding: 0 20px; }
+  nav .link { display: none; }
+  h1 { margin: 14px 0; }
+  .lede { margin-bottom: 22px; }
+  .ui { zoom: .74; }
+  .pad { width: calc(var(--sw) * .64); }
+  .hero { gap: 12px; padding-top: 2px; padding-bottom: 10px; }
+  .meta { letter-spacing: .08em; font-size: 10px; }
+  .hint { margin-top: 10px; font-size: 9.5px; letter-spacing: .12em; }
+  .panelcol { display: none; }       /* phones: the notch demo above is the product; keep it to two screens */
+  .two .wrap.cols { padding-top: 26px; padding-bottom: 14px; }
+  .steps li { padding: 10px 0; font-size: 14.5px; }
+  .facts { gap: 12px 18px; margin-top: 16px; }
+  .facts dd { font-size: 12.5px; }
+  footer .wrap { flex-direction: column; justify-content: center; gap: 8px; height: 84px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .rv { opacity: 1; transform: none; transition: none; }
-  .hud { transition: opacity .2s; transform: translateX(-50%); }
+  html { scroll-behavior: auto; }
+  .hud, .hud.on { transition: opacity .2s; transform: none; }
+  .glyph i, .eyebrow i, .chip i { animation: none; }
 }
 </style>
 </head>
 <body>
 
-<nav id="nav">
-  <div class="wrap">
-    <a class="brand" href="#"><img src="icon-512.png" alt=""><span>Nook</span></a>
-    <div class="spacer"></div>
-    <a class="link hide-s" href="#install">Install</a>
-    <a class="link hide-s" href="https://github.com/jinyang-ai/nook">GitHub ↗</a>
-    <a class="btn small" href="https://github.com/jinyang-ai/nook/releases/latest/download/Nook.zip"><span class="dot"></span>Download</a>
-  </div>
-</nav>
+<main class="fold">
+  <nav>
+    <div class="wrap">
+      <a class="brand" href="#"><img src="icon-512.png" alt=""><span>Nook</span></a>
+      <div class="spacer"></div>
+      <a class="link" href="#install">Install</a>
+      <a class="link" href="https://github.com/jinyang-ai/nook">GitHub ↗</a>
+      <a class="btn small" data-dl href="https://github.com/jinyang-ai/nook/releases/latest/download/Nook.zip"><span class="dot"></span>Download</a>
+    </div>
+  </nav>
 
-<header class="hero wrap">
-  <div class="eyebrow mono"><i></i>Free for Mac · Open source</div>
-  <h1>More from your <em>trackpad</em></h1>
-  <p class="lede"><b>Double-tap a corner</b> to mute, play or lock. <b>Slide an edge</b> for volume and brightness. Nook turns the parts of your trackpad you never touch into controls.</p>
-  <div class="cta">
-    <a class="btn" href="https://github.com/jinyang-ai/nook/releases/latest/download/Nook.zip">
-      <svg viewBox="0 0 16 16" fill="currentColor"><path d="M11.2 8.5c0-1.6 1.3-2.3 1.3-2.4-.7-1-1.8-1.2-2.2-1.2-.9-.1-1.8.6-2.3.6-.5 0-1.2-.5-2-.5-1 0-2 .6-2.5 1.6-1.1 1.9-.3 4.6.8 6.1.5.7 1.1 1.6 1.9 1.5.8 0 1-.5 2-.5.9 0 1.2.5 2 .5s1.3-.8 1.8-1.5c.6-.8.8-1.6.8-1.7 0 0-1.6-.6-1.6-2.5zM9.7 3.9c.4-.5.7-1.2.6-1.9-.6 0-1.3.4-1.8.9-.4.4-.7 1.1-.6 1.8.7.1 1.4-.3 1.8-.8z"/></svg>
-      Download for Mac
-    </a>
-    <div class="meta">Free · macOS 14 or later · Apple silicon &amp; Intel</div>
-  </div>
-
-  <div class="demo">
-    <div class="mac rv">
-      <div class="screen">
-        <div class="display" id="display">
-          <div class="wall"></div>
-          <div class="menubar">
-            <svg class="apple" viewBox="0 0 16 16"><path d="M11.2 8.5c0-1.6 1.3-2.3 1.3-2.4-.7-1-1.8-1.2-2.2-1.2-.9-.1-1.8.6-2.3.6-.5 0-1.2-.5-2-.5-1 0-2 .6-2.5 1.6-1.1 1.9-.3 4.6.8 6.1.5.7 1.1 1.6 1.9 1.5.8 0 1-.5 2-.5.9 0 1.2.5 2 .5s1.3-.8 1.8-1.5c.6-.8.8-1.6.8-1.7 0 0-1.6-.6-1.6-2.5zM9.7 3.9c.4-.5.7-1.2.6-1.9-.6 0-1.3.4-1.8.9-.4.4-.7 1.1-.6 1.8.7.1 1.4-.3 1.8-.8z"/></svg>
-            <svg class="nookicon" id="menuicon" viewBox="0 0 20 16"></svg>
-            <span class="time" id="clock">Thu 9:41</span>
-          </div>
-          <div class="notch"></div>
-          <div class="hud" id="hud"></div>
-          <div class="flash" id="flash"></div>
-          <div class="lockveil" id="lockveil">9:41</div>
-        </div>
+  <div class="hero wrap">
+    <div class="copy">
+      <div class="eyebrow"><i></i>Free for Mac · Open source</div>
+      <h1>More from your <em>trackpad</em></h1>
+      <p class="lede"><b>Double-tap a corner</b> to mute, play or lock. <b>Slide an edge</b> for volume and brightness. The parts of your trackpad you never touch, put to work.</p>
+      <div class="cta">
+        <a class="btn" data-dl href="https://github.com/jinyang-ai/nook/releases/latest/download/Nook.zip">
+          <svg viewBox="0 0 16 16" fill="currentColor"><path d="M11.2 8.5c0-1.6 1.3-2.3 1.3-2.4-.7-1-1.8-1.2-2.2-1.2-.9-.1-1.8.6-2.3.6-.5 0-1.2-.5-2-.5-1 0-2 .6-2.5 1.6-1.1 1.9-.3 4.6.8 6.1.5.7 1.1 1.6 1.9 1.5.8 0 1-.5 2-.5.9 0 1.2.5 2 .5s1.3-.8 1.8-1.5c.6-.8.8-1.6.8-1.7 0 0-1.6-.6-1.6-2.5zM9.7 3.9c.4-.5.7-1.2.6-1.9-.6 0-1.3.4-1.8.9-.4.4-.7 1.1-.6 1.8.7.1 1.4-.3 1.8-.8z"/></svg>
+          Download for Mac
+        </a>
+        <div class="meta">Free · macOS 14 or later · Apple silicon &amp; Intel</div>
       </div>
-      <div class="deck"></div>
     </div>
 
-    <div class="pad-wrap rv">
+    <div class="demo" id="demo">
+      <div class="mac">
+        <div class="screen">
+          <div class="display">
+            <div class="ui">
+              <div class="lit" id="lit">
+                <div class="wall"></div>
+                <div class="player playing" id="player"><div class="eq" id="eq"><i></i><i></i><i></i><i></i></div><span id="ptxt">NOW PLAYING</span></div>
+                <div class="sel" id="sel"></div>
+              </div>
+              <div class="menubar">
+                <svg class="apple" viewBox="2 1 12 14"><path d="M11.2 8.5c0-1.6 1.3-2.3 1.3-2.4-.7-1-1.8-1.2-2.2-1.2-.9-.1-1.8.6-2.3.6-.5 0-1.2-.5-2-.5-1 0-2 .6-2.5 1.6-1.1 1.9-.3 4.6.8 6.1.5.7 1.1 1.6 1.9 1.5.8 0 1-.5 2-.5.9 0 1.2.5 2 .5s1.3-.8 1.8-1.5c.6-.8.8-1.6.8-1.7 0 0-1.6-.6-1.6-2.5zM9.7 3.9c.4-.5.7-1.2.6-1.9-.6 0-1.3.4-1.8.9-.4.4-.7 1.1-.6 1.8.7.1 1.4-.3 1.8-.8z"/></svg>
+                <b>Finder</b><span>File</span>
+                <div class="spacer"></div>
+                <svg class="nookicon" id="menuicon" viewBox="0 0 20 16"></svg>
+                <span id="clock">Thu 9:41</span>
+              </div>
+              <div class="notch"></div>
+              <div class="hud" id="hud">
+                <svg viewBox="0 0 216 66"><path d="M0 0Q8 0 8 8V50Q8 66 24 66H192Q208 66 208 50V8Q208 0 216 0Z"/></svg>
+                <div class="row" id="hudrow"></div>
+              </div>
+              <div class="lockveil" id="lockveil"><b id="locktime">9:41</b><span>LOCKED</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="deck"></div>
+      </div>
       <div class="pad" id="pad">
         <div class="zone c tl" data-c="tl"><span>↖ MUTE</span></div>
         <div class="zone c tr" data-c="tr"><span>PLAY ↗</span></div>
@@ -284,91 +377,87 @@ footer a:hover { color: var(--ink); }
       <div class="hint" id="hint">Try it: <b>double-tap a corner</b> or <b>drag an edge</b></div>
     </div>
   </div>
-</header>
+</main>
 
-<section id="panel" class="wrap">
-  <div class="kicker">01 · The panel</div>
-  <h2 class="rv">One click in the menu bar. Everything in view.</h2>
-  <p class="rv">Live dials for brightness and volume. A map of your trackpad: click any corner to change what it does. Light, dark, or follows your Mac.</p>
-  <div class="panels">
-    <figure class="rv"><img src="panel-dark.png" alt="Nook panel in dark mode" loading="lazy"><figcaption>Dark</figcaption></figure>
-    <figure class="rv"><img src="panel-light.png" alt="Nook panel in light mode" loading="lazy"><figcaption>Light</figcaption></figure>
+<section class="fold two" id="install">
+  <div class="wrap cols">
+    <div class="panelcol">
+      <div class="panelfit" id="panelfit">
+        <div class="np" id="np" data-theme="dark">
+          <div class="np-head">
+            <div><div class="np-title">Nook</div><div class="np-tag">MORE FROM YOUR TRACKPAD</div></div>
+            <button class="chip" id="chip"><i></i><span>ON</span></button>
+          </div>
+          <div class="sec">
+            <div class="sh"><u>01</u>LEVELS<hr><u>DRAG ↕</u></div>
+            <div class="dials">
+              <div class="dial"><div class="face" data-k="bri"><canvas id="dial-bri"></canvas></div><div class="dial-l"><span>BRIGHTNESS</span><span id="lab-bri">[80]</span></div></div>
+              <div class="dial"><div class="face" data-k="vol"><canvas id="dial-vol"></canvas></div><div class="dial-l"><span id="ttl-vol">VOLUME</span><span id="lab-vol">[45]</span></div></div>
+            </div>
+          </div>
+          <div class="sec">
+            <div class="sh"><u>02</u>TRACKPAD<hr><u>CLICK A LABEL</u></div>
+            <div class="map">
+              <svg><rect x=".9" y=".9" width="306.2" height="148.2" rx="18"/></svg>
+              <div class="edge le" data-e="l"><span><svg viewBox="0 0 18 18"><circle cx="9" cy="9" r="3.4" fill="currentColor"/><g stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 1.2v2M9 14.8v2M1.2 9h2M14.8 9h2M3.5 3.5l1.4 1.4M13.1 13.1l1.4 1.4M3.5 14.5l1.4-1.4M13.1 4.9l1.4-1.4"/></g></svg>BRIGHTNESS</span></div>
+              <div class="edge re" data-e="r"><span><svg viewBox="0 0 18 18"><path d="M1.5 6.5h3L9 3v12l-4.5-3.5h-3z" fill="currentColor"/><path d="M11.8 6.2a4 4 0 0 1 0 5.6M14 4a7 7 0 0 1 0 10" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round"/></svg>VOLUME</span></div>
+              <div class="map-c"><span>DOUBLE-TAP A CORNER</span><span>SLIDE ALONG AN EDGE</span></div>
+              <div class="tag tl" data-c="tl"><span class="ar">↖</span>MUTE SOUND<svg viewBox="0 0 8 8"><path d="M1 2.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+              <div class="tag tr" data-c="tr">PLAY OR PAUSE<svg viewBox="0 0 8 8"><path d="M1 2.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="ar">↗</span></div>
+              <div class="tag bl" data-c="bl"><span class="ar">↙</span>LOCK SCREEN<svg viewBox="0 0 8 8"><path d="M1 2.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+              <div class="tag br" data-c="br">SCREENSHOT<svg viewBox="0 0 8 8"><path d="M1 2.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="ar">↘</span></div>
+            </div>
+          </div>
+          <div class="sec">
+            <div class="sh"><u>03</u>SETTINGS<hr></div>
+            <div class="rows">
+              <div class="srow"><span>APPEARANCE</span><div class="seg" id="seg"><button data-v="auto">AUTO</button><button data-v="light">LIGHT</button><button data-v="dark" class="sel-on">DARK</button></div></div>
+              <div class="srow"><span>SLIDE SPEED</span><div class="dslider" data-n="11" data-i="3" data-fmt="speed"></div><span class="val">1.2×</span></div>
+              <div class="srow"><span>EDGE WIDTH</span><div class="dslider" data-n="9" data-i="3" data-fmt="edge"></div><span class="val">12%</span></div>
+              <div class="srow"><span>HAPTICS</span><button class="sw" id="sw-haptics"><span>ON</span><i></i></button></div>
+              <div class="srow"><span>OPEN AT LOGIN</span><button class="sw"><span>ON</span><i></i></button></div>
+            </div>
+          </div>
+          <div class="np-foot"><span><span>EDIT CONFIG ↗</span><span>QUIT</span></span><span>BUILT BY JINYANG-AI</span></div>
+        </div>
+      </div>
+      <div class="cap">The panel, live. <b>Drag a dial</b></div>
+    </div>
+
+    <div class="install">
+      <div class="kicker"><i></i><span id="kick">Install · one minute</span></div>
+      <h2 id="h2">Four steps, then it just works.</h2>
+      <ol class="steps" id="steps">
+        <li><span class="n">01</span><div><b>Download</b> <a data-dl href="https://github.com/jinyang-ai/nook/releases/latest/download/Nook.zip">Nook.zip</a> and open it.</div><span class="tick"></span></li>
+        <li><span class="n">02</span><div><b>Drag Nook</b> into your Applications folder.</div><span class="tick"></span></li>
+        <li><span class="n">03</span><div><b>Paste this once</b> in Terminal. Nook isn't notarized by Apple yet, so macOS needs the nod.
+          <div class="code"><code id="cmd">xattr -dr com.apple.quarantine /Applications/Nook.app</code><button id="copy">COPY</button></div></div><span class="tick"></span></li>
+        <li><span class="n">04</span><div><b>Open Nook.</b> Its panel drops from the menu bar and sets you up in three taps: allow Accessibility, double-tap a corner, slide an edge.</div><span class="tick"></span></li>
+      </ol>
+      <dl class="facts">
+        <div><dt>Free</dt><dd>MIT licensed and open source. No account, no trial.</dd></div>
+        <div><dt>Private</dt><dd>Touches are never stored or sent. One daily update check, which you can switch off.</dd></div>
+        <div><dt>Out of the way</dt><dd>Ignores a resting wrist and anything right after typing. One click pauses it.</dd></div>
+        <div><dt>Any recent Mac</dt><dd>macOS 14 or later, Apple silicon or Intel, built-in or Magic Trackpad.</dd></div>
+      </dl>
+    </div>
   </div>
+  <footer>
+    <div class="wrap">
+      <span>Nook · MIT · <a href="https://github.com/jinyang-ai/nook">Source ↗</a></span>
+      <a href="https://github.com/jinyang-ai">Built by jinyang-ai ↗</a>
+    </div>
+  </footer>
 </section>
-
-<section class="wrap">
-  <div class="kicker">02 · The details</div>
-  <h2 class="rv">Small app. Lots of care.</h2>
-  <div class="grid" id="features"></div>
-</section>
-
-<section id="install" class="wrap">
-  <div class="kicker">03 · Install</div>
-  <h2 class="rv">Up and running in a minute.</h2>
-  <ol class="steps">
-    <li class="rv"><b>Download</b> Nook.zip and open it.</li>
-    <li class="rv"><b>Drag Nook</b> into your Applications folder.</li>
-    <li class="rv"><b>Paste this once</b> in Terminal. Nook isn't from the App Store, so macOS needs the nod.
-      <div class="code"><code id="cmd">xattr -dr com.apple.quarantine /Applications/Nook.app</code><button id="copy">COPY</button></div></li>
-    <li class="rv"><b>Open Nook</b> and allow Accessibility. It walks you through the rest.</li>
-  </ol>
-
-  <div class="faq">
-    <details><summary>Is it really free?</summary><p>Yes. Nook is open source under the MIT license. No account, no trial, no upsell.</p></details>
-    <details><summary>Why the Terminal step?</summary><p>Apps from outside the App Store need Apple's paid notarization to open with a double-click. Nook skips that for now, so the one-line command tells macOS you trust it. You can read every line of the code on GitHub first.</p></details>
-    <details><summary>What does it access?</summary><p>Your trackpad's touches, to spot corner taps and edge slides; they're never stored or sent anywhere. Accessibility lets it press media keys and keep the cursor still while you slide. The only network request is a daily check for a new version on GitHub, and you can turn it off.</p></details>
-    <details><summary>Will it get in the way?</summary><p>No. Taps elsewhere click as normal, a resting wrist is ignored, and nothing fires while you're typing. One click in the menu bar pauses it.</p></details>
-    <details><summary>Which Macs?</summary><p>Any Mac on macOS 14 or later with a Force Touch trackpad, built-in or Magic Trackpad. Apple silicon and Intel.</p></details>
-  </div>
-</section>
-
-<section class="final wrap">
-  <h2 class="rv">Your trackpad has four corners and two edges you've never used.</h2>
-  <a class="btn rv" href="https://github.com/jinyang-ai/nook/releases/latest/download/Nook.zip"><span class="dot"></span>Download Nook</a>
-</section>
-
-<footer>
-  <div class="wrap">
-    <span>Nook · MIT · <a href="https://github.com/jinyang-ai/nook">Source ↗</a></span>
-    <a href="https://github.com/jinyang-ai">Built by jinyang-ai ↗</a>
-  </div>
-</footer>
 
 <script>
-// ---------- Dot-matrix glyphs (same language as the app) ----------
-const glyphs = {
-  // 9x9 bitmaps, "#" = dot
-  corner:   ["#####....","#####....","##.......","##.......","##.......",".........",".......##",".......##","....#####"],
-  slide:    ["....#....","...###...","....#....","....#....","..#####..","....#....","....#....","...###...","....#...."],
-  haptic:   ["..#####..",".#.....#.","#..###..#","#.#...#.#","#.#.#.#.#","#.#...#.#","#..###..#",".#.....#.","..#####.."],
-  notch:    ["#########","##.....##","..#####..",".........","..#####..","..#.#.#..","..#####..",".........","........."],
-  wrist:    ["#########","#.......#","#.#...#.#","#..#.#..#","#...#...#","#..#.#..#",".##...##.","..#...#..","...###..."],
-  typing:   [".........","#########","#.#.#.#.#","#########","#.#.#.#.#","#########","#..###..#","#########","........."],
-  menubar:  ["#########","#########",".........","......###","......###","......###",".........",".........","........."],
-  feather:  ["......##.",".....##..","....##...","...###...","..###....",".###.....",".##......","#........","........."],
-};
-function dotSVG(rows, size = 38) {
-  const n = rows.length, p = size / n, r = p * .36;
-  let s = `<svg viewBox="0 0 ${size} ${size}">`;
-  rows.forEach((row, y) => [...row].forEach((ch, x) => {
-    s += `<circle cx="${(x + .5) * p}" cy="${(y + .5) * p}" r="${r}" fill="${ch === "#" ? "#111112" : "rgba(17,17,18,.1)"}"/>`;
-  }));
-  return s + "</svg>";
-}
-const features = [
-  ["corner", "Corner taps", "Double-tap any corner: mute, play, lock, screenshot, or any shortcut you like."],
-  ["slide", "Edge sliders", "One finger up the right edge for volume, the left for brightness. Smooth, not steppy."],
-  ["haptic", "Real haptics", "The trackpad clicks back: light steps as you slide, a firm knock at 0 and 100."],
-  ["notch", "Notch indicator", "A tiny black tab drops from the camera notch with the level, then gets out of the way."],
-  ["wrist", "Wrist rejection", "A palm resting on the trackpad is too big to be a finger, so Nook ignores it."],
-  ["typing", "Typing guard", "Nothing fires for a moment after a key press, so a stray thumb can't change your volume."],
-  ["menubar", "Menu bar only", "No Dock icon, no windows. Opens at login if you want, pauses with one click."],
-  ["feather", "Tiny & native", "Written in Swift. A few megabytes, near-zero CPU when idle, no Electron."],
-];
-document.getElementById("features").innerHTML = features.map(([g, t, d]) =>
-  `<div class="cell rv">${dotSVG(glyphs[g])}<h3>${t}</h3><p>${d}</p></div>`).join("");
+const $ = id => document.getElementById(id);
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const S = { vol: .45, bri: .8, muted: false, playing: true, on: true, haptics: true };
+let touched = false; // browsers refuse to vibrate before the visitor's first touch
+function buzz(ms) { if (touched && S.haptics && navigator.vibrate) navigator.vibrate(ms); }
 
-// ---------- Menu bar icon: tile with a bitten corner, nook jumps to the corner that fired ----------
+// ---------- Menu bar icon: tile with a bitten corner; the nook jumps to the corner that fired (StatusIcon) ----------
 function menuIcon(corner = "tr") {
   const t = { x: 2, y: 2, w: 16, h: 12 };
   const k = { tl: [t.x, t.y], tr: [t.x + t.w, t.y], bl: [t.x, t.y + t.h], br: [t.x + t.w, t.y + t.h] }[corner];
@@ -377,57 +466,152 @@ function menuIcon(corner = "tr") {
     <rect x="${t.x}" y="${t.y}" width="${t.w}" height="${t.h}" rx="3" fill="#fff" mask="url(#m)"/>
     <circle cx="${k[0] + sx}" cy="${k[1] + sy}" r="2.5" fill="#fff"/>`;
 }
-const menuicon = document.getElementById("menuicon");
+const menuicon = $("menuicon");
 menuicon.innerHTML = menuIcon();
 
-// ---------- HUD ----------
-const hud = document.getElementById("hud"), display = document.getElementById("display");
-const icons = {
-  vol: '<svg class="glyph" viewBox="0 0 18 18" fill="#fff"><path d="M2 7h3l4-3.5v11L5 11H2z"/><path d="M12 6.2a4 4 0 0 1 0 5.6M14.2 4a7 7 0 0 1 0 10" stroke="#fff" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>',
-  mute: '<svg class="glyph" viewBox="0 0 18 18" fill="#fff"><path d="M2 7h3l4-3.5v11L5 11H2z"/><path d="M12 7l4 4m0-4l-4 4" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg>',
-  sun: '<svg class="glyph" viewBox="0 0 18 18"><circle cx="9" cy="9" r="3.2" fill="#fff"/><g stroke="#fff" stroke-width="1.5" stroke-linecap="round"><path d="M9 1.5v1.6M9 14.9v1.6M1.5 9h1.6M14.9 9h1.6M3.7 3.7l1.1 1.1M13.2 13.2l1.1 1.1M3.7 14.3l1.1-1.1M13.2 4.8l1.1-1.1"/></g></svg>',
-  play: '<svg class="glyph" viewBox="0 0 18 18" fill="#fff"><path d="M3 3.5v11l7.5-5.5z"/><rect x="11.5" y="3.5" width="1.8" height="11" rx=".6"/><rect x="14.6" y="3.5" width="1.8" height="11" rx=".6"/></svg>',
-  lock: '<svg class="glyph" viewBox="0 0 18 18" fill="#fff"><rect x="3.5" y="8" width="11" height="8" rx="2"/><path d="M6 8V5.5a3 3 0 0 1 6 0V8" stroke="#fff" stroke-width="1.6" fill="none"/></svg>',
-  shot: '<svg class="glyph" viewBox="0 0 18 18" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"><path d="M2 6V3.5A1.5 1.5 0 0 1 3.5 2H6M12 2h2.5A1.5 1.5 0 0 1 16 3.5V6M16 12v2.5a1.5 1.5 0 0 1-1.5 1.5H12M6 16H3.5A1.5 1.5 0 0 1 2 14.5V12"/></svg>',
+// ---------- Notch HUD (HUDView): 16 dots + number for levels, a 9×7 dot glyph + caps text for actions ----------
+const hud = $("hud"), hudrow = $("hudrow");
+const SF = {
+  vol: '<svg class="sf" viewBox="0 0 18 16" fill="#fff"><path d="M1 5.5h3L8.5 2v12L4 10.5H1z"/><path d="M11.3 5.2a4 4 0 0 1 0 5.6M13.6 3a7 7 0 0 1 0 10" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>',
+  mute: '<svg class="sf" viewBox="0 0 18 16" fill="#fff"><path d="M1 5.5h3L8.5 2v12L4 10.5H1z"/><path d="M11.5 6l4 4m0-4l-4 4" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  sun: '<svg class="sf" viewBox="0 0 18 18"><circle cx="9" cy="9" r="3.3" fill="#fff"/><g stroke="#fff" stroke-width="1.6" stroke-linecap="round"><path d="M9 1.3v1.9M9 14.8v1.9M1.3 9h1.9M14.8 9h1.9M3.6 3.6l1.3 1.3M13.1 13.1l1.3 1.3M3.6 14.4l1.3-1.3M13.1 4.9l1.3-1.3"/></g></svg>',
+  sunmin: '<svg class="sf" viewBox="0 0 18 18"><circle cx="9" cy="9" r="3.3" fill="#fff"/><g fill="#fff"><circle cx="9" cy="2.6" r="1"/><circle cx="9" cy="15.4" r="1"/><circle cx="2.6" cy="9" r="1"/><circle cx="15.4" cy="9" r="1"/><circle cx="4.5" cy="4.5" r="1"/><circle cx="13.5" cy="13.5" r="1"/><circle cx="4.5" cy="13.5" r="1"/><circle cx="13.5" cy="4.5" r="1"/></g></svg>',
 };
-let hideT;
-function showHUD(html) {
-  hud.innerHTML = html;
+const GLYPH = { // DotGlyph in the app
+  mute:  ["...#.....", "..##.....", "####.#.#.", "####..#..", "####.#.#.", "..##.....", "...#....."],
+  sound: ["...#...#.", "..##.#..#", "####..#.#", "####..#.#", "####..#.#", "..##.#..#", "...#...#."],
+  play:  ["#.....#.#", "##....#.#", "###...#.#", "####..#.#", "###...#.#", "##....#.#", "#.....#.#"],
+  shot:  ["###...###", "#.......#", ".........", "....#....", ".........", "#.......#", "###...###"],
+};
+let hideT, hudMode = "";
+function hudShow() {
   hud.classList.add("on");
   clearTimeout(hideT);
-  hideT = setTimeout(() => hud.classList.remove("on"), 1300);
+  hideT = setTimeout(() => { hud.classList.remove("on"); hudMode = ""; }, 1300);
 }
-function levelHUD(icon, v) {
-  const lit = Math.round(v * 16);
-  showHUD(icons[icon] + `<div class="bar">${Array.from({ length: 16 }, (_, i) => `<i class="${i < lit ? "l" : ""}"></i>`).join("")}</div><div class="num">${Math.round(v * 100)}</div>`);
+function levelHUD(kind, v) {
+  const icon = kind === "vol" ? (v <= 0 ? "mute" : "vol") : (v < .4 ? "sunmin" : "sun");
+  if (hudMode !== kind) {
+    hudMode = kind;
+    hudrow.innerHTML = `<span id="hsf"></span><div class="dots">${"<i></i>".repeat(16)}</div><div class="num"></div>`;
+    hudrow.dataset.icon = "";
+  }
+  if (hudrow.dataset.icon !== icon) { $("hsf").innerHTML = SF[icon]; hudrow.dataset.icon = icon; }
+  hudrow.querySelectorAll(".dots i").forEach((d, i) => d.classList.toggle("l", (i + .5) / 16 <= v));
+  hudrow.querySelector(".num").textContent = Math.round(v * 100);
+  hudShow();
 }
-function textHUD(icon, text) { showHUD(icons[icon] + `<div class="txt">${text}</div>`); }
+function hudBump() { const s = hudrow.querySelector(".sf"); if (s) { s.classList.remove("bump"); void s.offsetWidth; s.classList.add("bump"); } }
+function textHUD(glyph, text) {
+  hudMode = "text";
+  let dots = "", i = 0;
+  GLYPH[glyph].forEach((row, r) => [...row].forEach((ch, c) => {
+    if (ch !== "#") return;
+    const sx = ((c * 7 + r * 13) % 11) / 11 - .5, sy = ((c * 5 + r * 3) % 9) / 9 - .5; // same scatter as DotGlyphView
+    dots += `<i style="left:${c * 3}px;top:${r * 3}px;--sx:${sx * 26}px;--sy:${sy * 18}px;animation-delay:${i++ * 7}ms"></i>`;
+  }));
+  hudrow.innerHTML = `<div class="glyph">${dots}</div><div class="txt">${text}</div>`;
+  hudShow();
+}
+function stretch(x) { // rubber-band when a slide pushes past 0% or 100%
+  hud.classList.toggle("pull", x > 0);
+  hud.style.setProperty("--st", x);
+}
+
+// ---------- Panel dials (DotMatrix): 17×17 dots; volume shows a dot-font number over a rising fill, brightness a pool of light ----------
+const FONT = { "0": [".##.", "#..#", "#..#", "#..#", "#..#", "#..#", ".##."], "1": ["..#.", ".##.", "..#.", "..#.", "..#.", "..#.", ".###"],
+  "2": [".##.", "#..#", "...#", "..#.", ".#..", "#...", "####"], "3": ["###.", "...#", "...#", ".##.", "...#", "...#", "###."],
+  "4": ["#..#", "#..#", "#..#", "####", "...#", "...#", "...#"], "5": ["####", "#...", "###.", "...#", "...#", "#..#", ".##."],
+  "6": [".##.", "#...", "#...", "###.", "#..#", "#..#", ".##."], "7": ["####", "...#", "..#.", "..#.", ".#..", ".#..", ".#.."],
+  "8": [".##.", "#..#", "#..#", ".##.", "#..#", "#..#", ".##."], "9": [".##.", "#..#", "#..#", ".###", "...#", "...#", ".##."] };
+const np = $("np");
+function drawDial(cv, level, { radial = false, glow = false, reveal = 1 } = {}) {
+  const N = 17, size = 129, dpr = Math.min(3, window.devicePixelRatio || 1);
+  if (cv.width !== size * dpr) { cv.width = cv.height = size * dpr; }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, size, size);
+  const dark = np.dataset.theme === "dark", rgb = dark ? "255,255,255" : "18,18,18", base = dark ? .09 : .1;
+  const p = size / N, r = p * .34, c = (N - 1) / 2, rmax = N / 2 - .35;
+  const dot = (col, row, a, grow = 0, lit = false) => {
+    ctx.shadowColor = lit && glow ? `rgba(${rgb},${dark ? .8 : .3})` : "transparent"; ctx.shadowBlur = lit && glow ? 8 : 0;
+    ctx.fillStyle = `rgba(${rgb},${a})`; ctx.beginPath(); ctx.arc((col + .5) * p, (row + .5) * p, r + grow, 0, 7); ctx.fill();
+  };
+  if (radial) {
+    const lit = Math.sqrt(level); // lit area tracks brightness
+    for (let row = 0; row < N; row++) for (let col = 0; col < N; col++) {
+      const dist = Math.hypot(col - c, row - c); if (dist > rmax) continue;
+      const d = dist / rmax; if (reveal < 1 && d > reveal * 1.15) continue;
+      if (level <= .001) dot(col, row, d < .01 ? .35 : base);
+      else if (d <= lit) { if (lit - d < 1.1 / rmax) dot(col, row, 1, .4, true); else dot(col, row, .95 - .6 * Math.pow(d / Math.max(lit, .001), .7)); }
+      else dot(col, row, base);
+    }
+    return;
+  }
+  const text = String(Math.round(level * 100)), gap = text.length <= 2 ? 2 : 1, w = text.length * 4 + (text.length - 1) * gap;
+  const cells = new Set(); let x = 0;
+  for (const ch of text) { FONT[ch].forEach((rw, rr) => [...rw].forEach((q, cc) => { if (q === "#") cells.add((x + cc) * 100 + rr); })); x += 4 + gap; }
+  const ox = Math.trunc((N - w) / 2), oy = 5, filled = Math.round(level * N);
+  for (let row = 0; row < N; row++) for (let col = 0; col < N; col++) {
+    if ((col - c) ** 2 + (row - c) ** 2 > rmax * rmax) continue;
+    if (reveal < 1 && ((N - 1 - row) + ((col * 7 + row * 3) % 5) * .4) / (N + 2) > reveal) continue;
+    const inBox = col >= ox - 1 && col <= ox + w && row >= oy - 1 && row <= oy + 7;
+    if (col >= ox && row >= oy && cells.has((col - ox) * 100 + (row - oy))) dot(col, row, 1, .5, true);
+    else if (inBox) dot(col, row, base);
+    else dot(col, row, N - 1 - row < filled ? .34 : base);
+  }
+}
+let boot = 1, glowKey = null;
+function renderPanel() {
+  const vol = S.muted ? 0 : S.vol;
+  drawDial($("dial-bri"), S.bri * boot, { radial: true, glow: glowKey === "bri", reveal: boot });
+  drawDial($("dial-vol"), vol * boot, { glow: glowKey === "vol", reveal: boot });
+  $("lab-bri").textContent = `[${Math.round(S.bri * 100)}]`;
+  $("lab-vol").textContent = `[${Math.round(vol * 100)}]`;
+  $("ttl-vol").textContent = S.muted ? "MUTED" : "VOLUME";
+}
+function bootPanel() { // dots sweep in and the number counts up each time the panel opens
+  const t0 = performance.now();
+  (function f(now) { const t = clamp((now - t0) / 550); boot = 1 - Math.pow(1 - t, 3); renderPanel(); if (t < 1) requestAnimationFrame(f); })(t0);
+}
 
 // ---------- State and actions ----------
-let volume = .45, brightness = .8, muted = false, playing = false;
-function setBrightness(v) {
-  brightness = Math.min(1, Math.max(0, v));
-  display.style.filter = `brightness(${.25 + .75 * brightness})`;
-  levelHUD("sun", brightness);
+const lit = $("lit"), eq = $("eq"), player = $("player");
+function screenFx() {
+  lit.style.filter = `brightness(${.22 + .78 * S.bri})`;
+  eq.style.transform = `scaleY(${S.muted ? .12 : .25 + .75 * S.vol})`;
+  player.classList.toggle("playing", S.playing);
+  $("ptxt").textContent = S.playing ? "NOW PLAYING" : "PAUSED";
 }
-function setVolume(v) {
-  volume = Math.min(1, Math.max(0, v)); muted = false;
-  levelHUD("vol", volume);
+function detent(from, to) { // a click through the trackpad at every 10%, a firm knock at the ends
+  if (Math.floor(from * 10) !== Math.floor(to * 10)) buzz(6);
+  if ((to >= 1 && from < 1) || (to <= 0 && from > 0)) { buzz(22); hudBump(); }
 }
-const flash = document.getElementById("flash"), veil = document.getElementById("lockveil");
+function setLevel(k, v, showHud = true) {
+  v = clamp(v); detent(S[k], v); S[k] = v;
+  if (k === "vol") S.muted = false;
+  if (showHud) levelHUD(k, v);
+  screenFx(); renderPanel();
+}
+const veil = $("lockveil"), sel = $("sel");
 const actions = {
-  tl() { muted = !muted; textHUD(muted ? "mute" : "vol", muted ? "MUTED" : "SOUND ON"); },
-  tr() { playing = !playing; textHUD("play", playing ? "PLAYING" : "PAUSED"); },
-  bl() { veil.classList.add("on"); setTimeout(() => veil.classList.remove("on"), 1100); },
-  br() { flash.classList.remove("go"); void flash.offsetWidth; flash.classList.add("go"); textHUD("shot", "SAVED"); },
+  tl() { S.muted = !S.muted; textHUD(S.muted ? "mute" : "sound", S.muted ? "MUTED" : "UNMUTED"); },
+  tr() { S.playing = !S.playing; textHUD("play", "PLAY / PAUSE"); },
+  bl() { veil.classList.add("on"); setTimeout(() => veil.classList.remove("on"), 1300); },
+  br() { textHUD("shot", "SCREENSHOT"); sel.classList.remove("go"); void sel.offsetWidth; sel.classList.add("go"); },
 };
-setBrightness(.8); hud.classList.remove("on");
+function fire(z) {
+  buzz(20);
+  zones[z].classList.add("fire"); setTimeout(() => zones[z].classList.remove("fire"), 600);
+  const tag = np.querySelector(`.tag[data-c="${z}"]`); tag.classList.add("flash"); setTimeout(() => tag.classList.remove("flash"), 700);
+  menuicon.innerHTML = menuIcon(z); setTimeout(() => (menuicon.innerHTML = menuIcon()), 600);
+  actions[z](); screenFx(); renderPanel();
+}
 
 // ---------- The trackpad ----------
-const pad = document.getElementById("pad"), finger = document.getElementById("finger"), hint = document.getElementById("hint");
+const pad = $("pad"), finger = $("finger"), hint = $("hint"), demo = $("demo");
 const zones = Object.fromEntries([...pad.querySelectorAll(".zone")].map(z => [z.dataset.c || z.dataset.e, z]));
-function where(x, y) { // x, y in 0..1 (y from top)
-  const cx = .24, cy = .25, ew = .13;
+function where(x, y) {
+  const cx = .26, cy = .27, ew = .14;
   if (x < cx && y < cy) return "tl"; if (x > 1 - cx && y < cy) return "tr";
   if (x < cx && y > 1 - cy) return "bl"; if (x > 1 - cx && y > 1 - cy) return "br";
   if (x < ew) return "l"; if (x > 1 - ew) return "r";
@@ -437,26 +621,23 @@ function ripple(px, py) {
   const r = document.createElement("div"); r.className = "ripple";
   r.style.left = px + "px"; r.style.top = py + "px"; pad.appendChild(r); setTimeout(() => r.remove(), 520);
 }
-function buzz(ms) { if (navigator.vibrate) navigator.vibrate(ms); }
-
 let last = null, slide = null, armedT;
 function down(x, y, px, py) {
   finger.style.left = px + "px"; finger.style.top = py + "px"; finger.classList.add("on", "press");
   ripple(px, py);
+  if (!S.on) { hint.innerHTML = "Nook is paused. <b>Switch it on</b> in the panel below"; return; }
   const z = where(x, y);
   if (z === "l" || z === "r") {
-    slide = { edge: z, y0: y, v0: z === "l" ? brightness : volume };
-    zones[z].classList.add("active"); buzz(8);
+    const k = z === "l" ? "bri" : "vol";
+    slide = { edge: z, k, y0: y, v0: k === "vol" && S.muted ? 0 : S[k] };
+    zones[z].classList.add("active"); np.querySelector(`.edge[data-e="${z}"]`).classList.add("active"); buzz(8);
     return;
   }
   if (!z) { last = null; return; }
   const now = performance.now();
   Object.values(zones).forEach(el => el.classList.remove("armed"));
   if (last && last.z === z && now - last.t < 450) {
-    last = null; zones[z].classList.add("fire"); buzz(20);
-    setTimeout(() => zones[z].classList.remove("fire"), 600);
-    menuicon.innerHTML = menuIcon(z); setTimeout(() => (menuicon.innerHTML = menuIcon()), 700);
-    actions[z]();
+    last = null; fire(z);
     hint.innerHTML = "Nice. Now <b>drag an edge</b> up or down";
   } else {
     last = { z, t: now }; zones[z].classList.add("armed"); buzz(6);
@@ -466,26 +647,31 @@ function down(x, y, px, py) {
 function move(x, y, px, py) {
   finger.style.left = px + "px"; finger.style.top = py + "px";
   if (!slide) return;
-  const v = slide.v0 + (slide.y0 - y) * 1.3;
-  slide.edge === "l" ? setBrightness(v) : setVolume(v);
+  const raw = slide.v0 + (slide.y0 - y) * 1.2; // the app's default slide speed
+  setLevel(slide.k, raw);
+  stretch(clamp((raw > 1 ? raw - 1 : -raw) * 4));
 }
 function up() {
   finger.classList.remove("press");
   setTimeout(() => finger.classList.remove("on"), 120);
-  if (slide) { zones[slide.edge].classList.remove("active"); slide = null; }
+  if (slide) {
+    zones[slide.edge].classList.remove("active"); np.querySelector(`.edge[data-e="${slide.edge}"]`).classList.remove("active");
+    slide = null; stretch(0);
+    hint.innerHTML = "That's all of it. <b>Corners tap, edges slide</b>";
+  }
 }
 function pos(e) {
   const b = pad.getBoundingClientRect();
   return [(e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height, e.clientX - b.left, e.clientY - b.top];
 }
 let demoOn = true, idleT;
-function userActed() { demoOn = false; clearTimeout(idleT); idleT = setTimeout(() => { demoOn = true; runDemo(); }, 9000); }
+function userActed() { touched = true; demoOn = false; clearTimeout(idleT); idleT = setTimeout(() => { demoOn = true; runDemo(); }, 9000); }
 pad.addEventListener("pointerdown", e => { userActed(); pad.setPointerCapture(e.pointerId); down(...pos(e)); });
 pad.addEventListener("pointermove", e => { if (e.buttons || e.pointerType === "touch") move(...pos(e)); });
 pad.addEventListener("pointerup", up);
 pad.addEventListener("pointercancel", up);
 
-// ---------- Ghost finger demo (until the visitor takes over) ----------
+// ---------- Ghost finger (until the visitor takes over) ----------
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function ghostTap(x, y) {
   const b = pad.getBoundingClientRect();
@@ -502,44 +688,106 @@ async function ghostSlide(x, y0, y1) {
 }
 let demoRunning = false;
 async function runDemo() {
-  if (demoRunning) return; demoRunning = true;
+  if (demoRunning || !S.on) return; demoRunning = true;
+  const dbl = (x, y) => async () => { await ghostTap(x, y); await ghostTap(x, y); };
   const steps = [
-    () => ghostSlide(.95, .62, .36),
-    async () => { await ghostTap(.08, .12); await ghostTap(.08, .12); },
-    async () => { await ghostTap(.08, .12); await ghostTap(.08, .12); },
-    () => ghostSlide(.05, .40, .66),
-    () => ghostSlide(.05, .66, .40),
-    async () => { await ghostTap(.92, .12); await ghostTap(.92, .12); },
-    async () => { await ghostTap(.92, .88); await ghostTap(.92, .88); },
+    () => ghostSlide(.95, .64, .38), dbl(.08, .12), dbl(.08, .12),
+    () => ghostSlide(.05, .40, .66), () => ghostSlide(.05, .66, .40),
+    dbl(.92, .12), dbl(.92, .12), dbl(.92, .88),
   ];
-  while (demoOn) {
+  while (demoOn && S.on) {
     for (const s of steps) {
-      if (!demoOn) break;
-      await s(); await sleep(1500);
+      if (!demoOn || !S.on) break;
+      await s(); if (demoOn) hint.innerHTML = "Try it: <b>double-tap a corner</b> or <b>drag an edge</b>";
+      await sleep(1500);
     }
   }
   demoRunning = false;
 }
-const io0 = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting && demoOn) runDemo(); }), { threshold: .4 });
-io0.observe(pad);
+new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting && demoOn) runDemo(); }), { threshold: .4 }).observe(pad);
 
-// ---------- Misc ----------
-const clock = document.getElementById("clock");
-function tick() {
-  const d = new Date();
-  clock.textContent = d.toLocaleDateString("en-US", { weekday: "short" }) + " " + d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M/, "");
-  document.getElementById("lockveil").textContent = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M/, "");
+// ---------- Panel controls ----------
+np.querySelectorAll(".face").forEach(face => {
+  const k = face.dataset.k; let st = null;
+  face.addEventListener("pointerdown", e => {
+    userActed(); face.setPointerCapture(e.pointerId);
+    st = { y: e.clientY, v: k === "vol" && S.muted ? 0 : S[k] }; glowKey = k; face.classList.add("active"); renderPanel();
+  });
+  face.addEventListener("pointermove", e => { if (st) setLevel(k, st.v - (e.clientY - st.y) / (150 * (parseFloat(np.style.getPropertyValue("--pz")) || 1)), false); });
+  const end = () => { if (!st) return; st = null; glowKey = null; face.classList.remove("active"); renderPanel(); };
+  face.addEventListener("pointerup", end); face.addEventListener("pointercancel", end);
+});
+$("chip").addEventListener("click", () => {
+  S.on = !S.on;
+  $("chip").classList.toggle("off", !S.on); $("chip").lastElementChild.textContent = S.on ? "ON" : "OFF";
+  np.classList.toggle("off", !S.on); demo.classList.toggle("paused", !S.on); menuicon.style.opacity = S.on ? 1 : .4;
+  if (S.on) { hint.innerHTML = "Try it: <b>double-tap a corner</b> or <b>drag an edge</b>"; demoOn = true; runDemo(); }
+});
+const dark = matchMedia("(prefers-color-scheme: dark)");
+function setTheme(v) {
+  $("seg").querySelectorAll("button").forEach(b => b.classList.toggle("sel-on", b.dataset.v === v));
+  np.dataset.theme = v === "auto" ? (dark.matches ? "dark" : "light") : v;
+  np.dataset.mode = v; renderPanel();
 }
-tick(); setInterval(tick, 10000);
+$("seg").addEventListener("click", e => { if (e.target.dataset.v) setTheme(e.target.dataset.v); });
+dark.addEventListener("change", () => { if (np.dataset.mode === "auto") setTheme("auto"); });
+np.querySelectorAll(".dslider").forEach(s => {
+  const n = +s.dataset.n, val = s.nextElementSibling;
+  const speeds = ["0.5", "0.75", "1", "1.2", "1.5", "1.8", "2", "2.2", "2.5", "2.8", "3"]; // as the app prints them
+  const fmt = i => s.dataset.fmt === "speed" ? speeds[i] + "×" : Math.round((.06 + i * .02) * 100) + "%";
+  const set = i => { s.dataset.i = i; [...s.children].forEach((d, j) => { d.classList.toggle("l", j <= i); d.classList.toggle("h", j === i); }); val.textContent = fmt(i); };
+  s.innerHTML = "<i></i>".repeat(n); set(+s.dataset.i);
+  const at = e => { const b = s.getBoundingClientRect(); const i = clamp(Math.floor((e.clientX - b.left) / b.width * n), 0, n - 1); if (i !== +s.dataset.i) { set(i); buzz(6); } };
+  s.addEventListener("pointerdown", e => { s.setPointerCapture(e.pointerId); at(e); });
+  s.addEventListener("pointermove", e => { if (e.buttons) at(e); });
+});
+np.querySelectorAll(".sw").forEach(b => b.addEventListener("click", () => {
+  const off = b.classList.toggle("off"); b.firstElementChild.textContent = off ? "OFF" : "ON";
+  if (b.id === "sw-haptics") S.haptics = !off;
+}));
+// Scale the panel so the whole second fold fits the window.
+const fitBox = $("panelfit");
+function fitPanel() {
+  const h = np.offsetHeight, pz = clamp((innerHeight - 170) / h, .6, 1);
+  np.style.setProperty("--pz", pz);
+  fitBox.style.width = 340 * pz + "px"; fitBox.style.height = h * pz + "px";
+}
+fitPanel(); addEventListener("resize", fitPanel);
+let booted = false;
+new IntersectionObserver(es => es.forEach(e => {
+  if (e.isIntersecting && !booted) { booted = true; bootPanel(); } else if (!e.isIntersecting) booted = false;
+}), { threshold: .25 }).observe(np);
 
-document.getElementById("copy").addEventListener("click", e => {
-  navigator.clipboard.writeText(document.getElementById("cmd").textContent);
+// ---------- After the download starts: say what happens next ----------
+const steps = [...$("steps").children];
+function markSteps() { const i = steps.findIndex(s => !s.classList.contains("done")); steps.forEach((s, j) => s.classList.toggle("now", j === i)); return i; }
+steps.forEach(li => li.addEventListener("click", e => {
+  if (e.target.closest("a, .code")) return;
+  li.classList.toggle("done");
+  if (markSteps() === -1) { $("h2").textContent = "You're set. Go double-tap a corner."; $("kick").textContent = "Installed"; }
+}));
+document.querySelectorAll("[data-dl]").forEach(a => a.addEventListener("click", () => {
+  setTimeout(() => {
+    document.body.classList.add("dl");
+    steps[0].classList.add("done"); markSteps();
+    $("kick").textContent = "Downloading Nook.zip";
+    $("h2").textContent = "Three steps left. Tick them off as you go.";
+    $("install").scrollIntoView({ behavior: "smooth" });
+  }, 350);
+}));
+$("copy").addEventListener("click", e => {
+  navigator.clipboard.writeText($("cmd").textContent);
   e.target.textContent = "COPIED"; setTimeout(() => (e.target.textContent = "COPY"), 1400);
 });
-const nav = document.getElementById("nav");
-addEventListener("scroll", () => nav.classList.toggle("scrolled", scrollY > 8), { passive: true });
-const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }), { rootMargin: "0px 0px -8% 0px" });
-document.querySelectorAll(".rv").forEach((el, i) => { el.style.transitionDelay = (el.closest(".grid,.steps") ? (i % 4) * 60 : 0) + "ms"; io.observe(el); });
+
+// ---------- Clock ----------
+function tick() {
+  const d = new Date(), t = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M/, "");
+  $("clock").textContent = d.toLocaleDateString("en-US", { weekday: "short" }) + " " + t;
+  $("locktime").textContent = t;
+}
+tick(); setInterval(tick, 10000);
+screenFx(); renderPanel();
 </script>
 </body>
 </html>

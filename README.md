@@ -34,7 +34,7 @@ Most things are in the panel. Everything is in `~/.config/nook/config.json` (pan
 
 | Key | Default | |
 |---|---|---|
-| `corners` | TL `mute`, TR `playPause`, BL `lock`, BR `keys:cmd+shift+4` | `mute`, `playPause`, `next`, `previous`, `lock`, `missionControl`, `none`, `keys:<combo>`, `shell:<command>`, `open:<url or path>` |
+| `corners` | TL `playPause`, TR `mute`, BL `lock`, BR `keys:cmd+shift+4` | `mute`, `playPause`, `next`, `previous`, `lock`, `missionControl`, `none`, `keys:<combo>`, `shell:<command>`, `open:<url or path>` |
 | `leftEdge` / `rightEdge` | `brightness` / `volume` | `brightness`, `volume`, `none` |
 | `sensitivity` | `1.2` | slide speed |
 | `edgeWidth` | `0.12` | edge strip width, fraction of the pad |
@@ -45,13 +45,14 @@ Most things are in the panel. Everything is in `~/.config/nook/config.json` (pan
 | `haptics` | `true` | trackpad clicks while sliding |
 | `appearance` | `"system"` | panel look: `system`, `light` or `dark` |
 | `checkForUpdates` | `true` | once a day, ask GitHub whether a newer release exists |
+| `autoUpdate` | `true` | install a newer release by itself; `false` only shows a link in the panel |
 
 ## Notes
 
 - Runs on Apple silicon and Intel Macs, macOS 14 or later.
 - Uses Apple's private `MultitouchSupport` and `DisplayServices` frameworks, so it can't ship on the App Store and could break in a future macOS. Nook checks them at launch: if brightness control goes away it falls back to the brightness keys, haptics fall back to the system ones, and if trackpad access breaks the panel says so and links to updates.
 - Recovers on its own after sleep, screen lock, user switching, and plugging in or removing a Magic Trackpad.
-- Privacy: no accounts or analytics, and touches are never stored. The only network request is the daily update check to GitHub (turn off with `checkForUpdates`).
+- Privacy: no accounts, and touches are never stored or sent. Nook checks GitHub for updates once a day and installs a newer release by itself (`autoUpdate: false` to only be told, `checkForUpdates: false` for no check).
 - Tests: `build/Nook.app/Contents/MacOS/Nook --test` runs the gesture engine against synthetic touches.
 - Debug: `--debug` (live touches), `--selftest`. Gesture log: `~/Library/Logs/Nook.log`.
 - Uninstall: quit from the panel, delete `~/Applications/Nook.app` and `~/.config/nook`.

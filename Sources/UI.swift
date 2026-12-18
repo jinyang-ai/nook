@@ -148,6 +148,8 @@ enum PopupMenu {
 
 final class Model: ObservableObject {
     static let shared = Model()
+    /// Set by --render-onboarding: the walkthrough must never raise a real macOS prompt.
+    nonisolated(unsafe) static var dryRun = false
     enum Focus { case volume, brightness }
 
     @Published var config = Settings.config
@@ -200,8 +202,9 @@ final class Model: ObservableObject {
         guard !welcomed else { return }
         withAnimation(Theme.spring) { welcomed = true }
         Settings.update { $0.welcomed = true }
+        if !Model.dryRun { Analytics.track("setup_finished") }
         // Now that the panel has explained why, ask for Accessibility.
-        if !AXIsProcessTrusted() {
+        if !Model.dryRun, !AXIsProcessTrusted() {
             let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(opts)
         }
@@ -247,13 +250,27 @@ final class Model: ObservableObject {
     }
 
     /// Ask macOS for Accessibility, then open the right Settings pane.
-    /// The ask is what puts Nook in that pane's list; without it the list opens with no Nook to switch on.
+    /// The ask is what puts Nook in that pane's list, switched off (checked on macOS 26 with a never-trusted copy);
+    /// opening the pane closes the system alert, so the user lands on the list with one switch to flip.
     static func requestAccessibility() {
         if !AXIsProcessTrusted() {
             let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(opts)
         }
+        Log.write("allow pressed (accessibility: \(AXIsProcessTrusted()))")
+        Analytics.track("setup_allow_pressed")
+        awaitingSwitch = !AXIsProcessTrusted()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { openAccessibilitySettings() }
+    }
+
+    /// True from pressing ALLOW until macOS reports the grant. A first run showed people stop at the list,
+    /// thinking the alert was the permission, so the notch keeps saying what is left (see remindSwitch).
+    nonisolated(unsafe) static var awaitingSwitch = false
+
+    /// Called every second while Accessibility is still off: pin the reminder while System Settings is in front.
+    static func remindSwitch() {
+        guard awaitingSwitch, NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.systempreferences" else { return }
+        HUD.shared.show(symbol: "switch.2", text: "Switch Nook on", hold: 2.5, quiet: true)
     }
 }
 
@@ -578,7 +595,7 @@ struct WelcomeStrip: View {
     /// One line under the steps: always says what to do next.
     var hint: String {
         if allDone { return "NOOK LIVES IN YOUR MENU BAR. CLICK A LABEL BELOW TO CHANGE IT." }
-        if !m.accessibility { return "SWITCH NOOK ON IN THE LIST THAT OPENS. IT LETS NOOK PRESS PLAY, LOCK AND SHORTCUT KEYS." }
+        if !m.accessibility { return "A LIST OPENS. FLIP THE SWITCH NEXT TO NOOK. THAT SWITCH IS THE PERMISSION." }
         if !m.triedCorner { return "ON YOUR TRACKPAD: TAP TWICE, QUICKLY, RIGHT IN A CORNER." }
         return "REST ONE FINGER ON THE LEFT OR RIGHT EDGE, THEN SLIDE UP."
     }
@@ -1082,7 +1099,7 @@ struct SettingsSection: View {
             row("APPEARANCE") {
                 Segmented(options: [("system", "AUTO"), ("light", "LIGHT"), ("dark", "DARK")], selected: m.config.appearance) { v in
                     m.update { $0.appearance = v }
-                    (NSApp.delegate as? AppDelegate)?.panel?.applyAppearance()
+                    (NSApp.delegate as? AppDelegate)?.panel?.applyAppearance(animated: true)
                 }
             }
             row("SLIDE SPEED") {
@@ -1245,6 +1262,43 @@ struct VisualEffect: NSViewRepresentable {
     func updateNSView(_ v: NSVisualEffectView, context: Context) {}
 }
 
+// MARK: - Mode change (a plain crossfade from the old look to the new)
+
+/// Sits over the panel showing its old look while it fades out. Clicks pass through.
+final class FadeVeil: NSImageView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+enum ModeFade {
+    private static var veil: FadeVeil?
+
+    static func snapshot(_ view: NSView) -> NSImage? {
+        guard view.bounds.width > 0, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let img = NSImage(size: view.bounds.size)
+        img.addRepresentation(rep)
+        return img
+    }
+
+    static func run(over view: NSView, old: NSImage) {
+        veil?.removeFromSuperview()
+        let v = FadeVeil(frame: view.bounds)
+        v.image = old
+        v.imageScaling = .scaleAxesIndependently
+        v.wantsLayer = true
+        view.addSubview(v)
+        veil = v
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.32
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            v.animator().alphaValue = 0
+        }, completionHandler: {
+            v.removeFromSuperview()
+            if veil === v { veil = nil }
+        })
+    }
+}
+
 // MARK: - Panel window
 
 final class KeyPanel: NSPanel {
@@ -1271,18 +1325,21 @@ final class PanelController {
 
     var isOpen: Bool { panel.isVisible && panel.alphaValue > 0.5 }
 
-    /// Dark, light, or follow the system (default).
-    func applyAppearance() {
+    /// Dark, light, or follow the system (default). Animated, the old look fades into the new.
+    func applyAppearance(animated: Bool = false) {
         let a: NSAppearance? = switch Settings.config.appearance {
         case "dark": NSAppearance(named: .darkAqua)
         case "light": NSAppearance(named: .aqua)
         default: nil
         }
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.25
-            panel.appearance = a
-        }
+        let look = { self.panel.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) }
+        let before = look()
+        let old = animated && isOpen && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? ModeFade.snapshot(host) : nil
+        panel.appearance = a
         panel.invalidateShadow()
+        if let old, look() != before {
+            ModeFade.run(over: host, old: old)
+        }
     }
 
     func toggle(from button: NSStatusBarButton) { isOpen ? close() : open(from: button) }
@@ -1536,11 +1593,13 @@ final class HUD {
         return (232, max(0, screen.frame.maxY - screen.visibleFrame.maxY))
     }
 
-    func show(symbol: String, level: Double? = nil, text: String? = nil) {
+    /// `hold` is how long it stays; `quiet` refreshes a HUD already showing the same thing without replaying its entrance.
+    func show(symbol: String, level: Double? = nil, text: String? = nil, hold: TimeInterval = 1.3, quiet: Bool = false) {
         // The open panel already shows levels; don't double up.
         if level != nil, (NSApp.delegate as? AppDelegate)?.panel?.isOpen == true { return }
         if let level, let old = state.level, (level >= 1 && old < 1) || (level <= 0 && old > 0) { state.bump += 1 }
-        if level == nil { state.shows += 1 }
+        let same = quiet && state.visible && state.symbol == symbol && state.text == (text ?? "")
+        if level == nil, !same { state.shows += 1 }
         withAnimation(Theme.snappy) {
             state.symbol = symbol
             state.level = level
@@ -1568,6 +1627,6 @@ final class HUD {
             }
         }
         hideWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + hold, execute: work)
     }
 }

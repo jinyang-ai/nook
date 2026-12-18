@@ -113,8 +113,8 @@ enum Edge { case left, right }
 
 struct Config: Codable {
     var corners: [String: String] = [
-        "topLeft": "mute",
-        "topRight": "playPause",
+        "topLeft": "playPause",
+        "topRight": "mute",
         "bottomLeft": "lock",
         "bottomRight": "keys:cmd+shift+4",
     ]
@@ -132,7 +132,8 @@ struct Config: Codable {
     var openAtLogin = false        // remembered so the login item survives moving or renaming the app
     var appearance = "system"      // panel look: "system", "light" or "dark"
     var welcomed = false           // first-run welcome shown and dismissed
-    var checkForUpdates = true     // once a day, ask GitHub if a newer release exists (no other network use)
+    var checkForUpdates = true     // once a day, ask GitHub if a newer release exists
+    var autoUpdate = true          // install a newer release by itself; off = only show a link in the panel
 
     init() {}
     init(from d: Decoder) throws {
@@ -154,6 +155,7 @@ struct Config: Codable {
         appearance = try c.decodeIfPresent(String.self, forKey: .appearance) ?? def.appearance
         welcomed = try c.decodeIfPresent(Bool.self, forKey: .welcomed) ?? true // existing installs have been through setup
         checkForUpdates = try c.decodeIfPresent(Bool.self, forKey: .checkForUpdates) ?? def.checkForUpdates
+        autoUpdate = try c.decodeIfPresent(Bool.self, forKey: .autoUpdate) ?? def.autoUpdate
     }
 
     static let url = FileManager.default.homeDirectoryForCurrentUser
@@ -359,6 +361,7 @@ final class Engine {
                 Shared.sliding = true
                 if let a = tr.anchor { EventTap.pin(at: a) }
                 DispatchQueue.main.async { Haptic.grab(); Model.shared.triedSlide = true }
+                Analytics.count("slide_" + Analytics.kind(edge == .left ? cfg.leftEdge : cfg.rightEdge))
                 dlog("slide start \(edge)")
                 Actions.slide(edge, delta: Double(dy) * cfg.sensitivity, cfg)
             }
@@ -531,6 +534,7 @@ enum Actions {
     static let needsAccessibility: Set<String> = ["playPause", "next", "previous", "lock"]
 
     static func run(_ a: String) {
+        if !a.isEmpty, a != "none" { Analytics.count("corner_" + Analytics.kind(a)) }
         if (needsAccessibility.contains(a) || a.hasPrefix("keys:")) && !AXIsProcessTrusted() {
             HUD.shared.show(symbol: "lock.trianglebadge.exclamationmark", text: "Allow Accessibility to use this")
             return
@@ -850,9 +854,111 @@ enum Health {
     }
 }
 
+// MARK: - Analytics
+
+/// Anonymous product counts sent to PostHog: which version runs on which macOS, how far setup got, and how
+/// often corners and edges are used. Each install is a random id. Touches, positions, custom shortcuts and
+/// anything about the person or what is on screen never go out. Always on in a normal run; off under any
+/// debug flag (tests, snapshots) and when NOOK_NO_ANALYTICS is set.
+enum Analytics {
+    private static let key = Bundle.main.object(forInfoDictionaryKey: "PostHogKey") as? String ?? ""
+    private static let host = Bundle.main.object(forInfoDictionaryKey: "PostHogHost") as? String ?? ""
+    static let enabled = !key.isEmpty
+        && !CommandLine.arguments.dropFirst().contains { $0.hasPrefix("--") }
+        && ProcessInfo.processInfo.environment["NOOK_NO_ANALYTICS"] == nil
+    private static let queue = DispatchQueue(label: "analytics")
+    private static let store = UserDefaults.standard
+    private static var counts: [String: Int] = [:] // touched only on `queue`
+
+    /// True on the launch that made the install id.
+    private(set) static var firstRun = false
+    static let installID: String = {
+        if let id = store.string(forKey: "installID") { return id }
+        let id = UUID().uuidString
+        store.set(id, forKey: "installID")
+        firstRun = true
+        return id
+    }()
+
+    /// The name an action is reported under. A custom shortcut or shell command is "keys" or "shell": what the
+    /// person typed after the colon never leaves the Mac, and neither does any name Nook does not ship.
+    static func kind(_ action: String) -> String {
+        let name = action.split(separator: ":", maxSplits: 1).first.map(String.init) ?? ""
+        return ["mute", "playPause", "next", "previous", "lock", "missionControl", "keys", "shell", "open",
+                "volume", "brightness", "none"].contains(name) ? name : "other"
+    }
+
+    static func track(_ event: String, _ props: [String: Any] = [:]) {
+        guard enabled, let url = URL(string: host + "/i/v0/e/") else { return }
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        var p = props
+        p["version"] = Updater.current
+        p["macos"] = "\(os.majorVersion).\(os.minorVersion)"
+        #if arch(arm64)
+        p["arch"] = "arm64"
+        #else
+        p["arch"] = "x86_64"
+        #endif
+        p["$lib"] = "nook-mac"
+        p["$process_person_profile"] = false // events only: no person profile is kept for an install
+        let body: [String: Any] = ["api_key": key, "event": event, "distinct_id": installID, "properties": p,
+                                   "timestamp": ISO8601DateFormatter().string(from: Date())]
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 15
+        req.httpBody = data
+        URLSession.shared.dataTask(with: req) { _, resp, err in
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if code != 200 { Log.write("analytics: \(event) not sent (\(err?.localizedDescription ?? "status \(code)"))") }
+        }.resume()
+    }
+
+    /// Adds one to a running total. Totals leave once a day inside "daily_summary", never one event per touch.
+    static func count(_ name: String) {
+        guard enabled else { return }
+        queue.async {
+            if counts.isEmpty { counts = store.dictionary(forKey: "analyticsCounts") as? [String: Int] ?? [:] }
+            counts[name, default: 0] += 1
+            store.set(counts, forKey: "analyticsCounts")
+            if !store.bool(forKey: "analyticsActivated") { // the last step of the setup funnel: the first real use
+                store.set(true, forKey: "analyticsActivated")
+                track("first_action", ["kind": name])
+            }
+        }
+    }
+
+    /// Sends the day's totals and the current setup, at most once every 20 hours. Called at launch, on wake and
+    /// by a daily timer, so one arrives on every day the app runs: that is the daily-active signal.
+    static func daily() {
+        guard enabled else { return }
+        let cfg = Settings.config
+        queue.async {
+            let last = store.double(forKey: "analyticsSummaryAt"), t = Date().timeIntervalSince1970
+            if last == 0 { store.set(t, forKey: "analyticsSummaryAt"); return } // the first day reports tomorrow
+            guard t - last > 20 * 3600 else { return }
+            let day = store.dictionary(forKey: "analyticsCounts") as? [String: Int] ?? [:]
+            var p: [String: Any] = day
+            p["actions"] = day.values.reduce(0, +) // corners fired plus slides started since the last summary
+            p["active"] = !day.isEmpty
+            for (corner, action) in cfg.corners { p["set_" + corner] = kind(action) }
+            p["set_leftEdge"] = kind(cfg.leftEdge)
+            p["set_rightEdge"] = kind(cfg.rightEdge)
+            p["set_haptics"] = cfg.haptics
+            p["set_appearance"] = cfg.appearance
+            p["set_openAtLogin"] = cfg.openAtLogin
+            counts = [:]
+            store.removeObject(forKey: "analyticsCounts")
+            store.set(t, forKey: "analyticsSummaryAt")
+            track("daily_summary", p)
+        }
+    }
+}
+
 // MARK: - Update check
 
-/// Once a day, asks GitHub for the latest release. Nothing else ever touches the network.
+/// Once a day, asks GitHub for the latest release.
 enum Updater {
     static let api = URL(string: "https://api.github.com/repos/jinyang-ai/nook/releases/latest")!
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
@@ -868,18 +974,77 @@ enum Updater {
         return false
     }
 
-    static func check() {
-        guard Settings.config.checkForUpdates else { return }
+    /// Asks GitHub for the latest release. A newer one is downloaded and swapped in by itself (`autoUpdate`);
+    /// when that is off or cannot be done, the panel shows a link to the release instead.
+    /// `done` is for the debug flag: it gets the outcome, and the app is then not relaunched.
+    static func check(then done: ((String) -> Void)? = nil) {
+        guard Settings.config.checkForUpdates else { done?("checkForUpdates is off"); return }
+        let from = current
         var req = URLRequest(url: api)
         req.setValue("Nook", forHTTPHeaderField: "User-Agent")
         req.timeoutInterval = 15
         URLSession.shared.dataTask(with: req) { data, _, _ in
             guard let data, let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let tag = j["tag_name"] as? String, let page = (j["html_url"] as? String).flatMap(URL.init(string:)),
-                  isNewer(tag, than: current) else { return }
+                  let tag = j["tag_name"] as? String, let page = (j["html_url"] as? String).flatMap(URL.init(string:)) else { done?("no release read"); return }
+            guard isNewer(tag, than: from) else { done?("up to date (\(from))"); return }
             let v = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
             Log.write("update available: \(v)")
-            DispatchQueue.main.async { Model.shared.update = Model.Update(version: v, url: page) }
+            let link = { DispatchQueue.main.async { Model.shared.update = Model.Update(version: v, url: page) } }
+            let zip = (j["assets"] as? [[String: Any]])?.first { $0["name"] as? String == "Nook.zip" }
+                .flatMap { $0["browser_download_url"] as? String }.flatMap(URL.init(string:))
+            guard Settings.config.autoUpdate, let zip, zip.scheme == "https", zip.host == "github.com" else { link(); done?("link shown for \(v)"); return }
+            URLSession.shared.downloadTask(with: zip) { file, resp, _ in
+                var why: String? = "download failed"
+                if let file, (resp as? HTTPURLResponse)?.statusCode == 200 { why = install(zip: file, expecting: v) }
+                if let why { Log.write("auto-update to \(v) not done: \(why)"); link(); done?("not installed: \(why)"); return }
+                Log.write("updated \(from) -> \(v), relaunching")
+                if let done { done("installed \(v)") } else { relaunch(from: from) }
+            }.resume()
         }.resume()
+    }
+
+    /// Swaps this copy of the app for the one in the zip. Returns why not, or nil when done.
+    /// Only a newer build signed with the same certificate as this copy is taken, which also keeps the Accessibility grant.
+    static func install(zip: URL, expecting version: String) -> String? {
+        let fm = FileManager.default, here = Bundle.main.bundleURL
+        guard here.pathExtension == "app", !here.path.contains("/AppTranslocation/") else { return "not run from an installed copy" }
+        // A folder on the app's own volume, so the swap is a rename.
+        guard let tmp = try? fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: here, create: true) else { return "no temporary folder" }
+        defer { try? fm.removeItem(at: tmp) }
+        let unzip = Process()
+        unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        unzip.arguments = ["-x", "-k", zip.path, tmp.path]
+        guard (try? unzip.run()) != nil else { return "unzip did not start" }
+        unzip.waitUntilExit()
+        let new = tmp.appendingPathComponent("Nook.app")
+        guard unzip.terminationStatus == 0, fm.fileExists(atPath: new.path) else { return "no Nook.app in the download" }
+        guard let info = NSDictionary(contentsOf: new.appendingPathComponent("Contents/Info.plist")),
+              let v = info["CFBundleShortVersionString"] as? String, v == version, isNewer(v, than: current) else { return "the download is not version \(version)" }
+        if let why = signedLikeThis(new) { return why }
+        do { _ = try fm.replaceItemAt(here, withItemAt: new) } catch { return "swap failed: \(error.localizedDescription)" }
+        return nil
+    }
+
+    /// Nil when the app at `url` is intact and meets this copy's own designated requirement (same identifier, same certificate).
+    /// A copy built without the certificate is known only by its own hash, so no download matches it and it keeps the link.
+    static func signedLikeThis(_ url: URL) -> String? {
+        var me: SecCode?, mine: SecStaticCode?, req: SecRequirement?, other: SecStaticCode?
+        guard SecCodeCopySelf([], &me) == errSecSuccess, let me,
+              SecCodeCopyStaticCode(me, [], &mine) == errSecSuccess, let mine,
+              SecCodeCopyDesignatedRequirement(mine, [], &req) == errSecSuccess, let req else { return "this copy has no signature to compare with" }
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &other) == errSecSuccess, let other else { return "the download is not signed" }
+        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
+        let status = SecStaticCodeCheckValidity(other, flags, req)
+        return status == errSecSuccess ? nil : "the download is not signed like this copy (\(status))"
+    }
+
+    /// Starts the new copy once this one has quit. The next launch says which version it came from.
+    static func relaunch(from: String) {
+        UserDefaults.standard.set(from, forKey: "updatedFrom")
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do sleep 0.2; done; open \"$0\"", Bundle.main.bundlePath]
+        try? p.run()
+        DispatchQueue.main.async { NSApp.terminate(nil) }
     }
 }

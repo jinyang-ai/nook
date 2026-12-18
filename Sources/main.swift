@@ -63,11 +63,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !EventTap.install() {
             // Picks up the permission as soon as it is granted, no relaunch needed.
             tapRetry = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in
-                if EventTap.install() {
+                if !EventTap.install() { Model.remindSwitch(); return }
+                do {
                     t.invalidate(); self?.tapRetry = nil
+                    Model.awaitingSwitch = false
                     Model.shared.accessibility = true
                     Log.write("accessibility granted, event tap installed")
-                    HUD.shared.show(symbol: "checkmark.circle.fill", text: "Accessibility allowed")
+                    Analytics.track("setup_access_granted")
+                    HUD.shared.show(symbol: "checkmark.circle.fill", text: "Access allowed")
                     // Mid-setup the panel closed when they clicked into System Settings: bring it back for step 02.
                     if !Model.shared.welcomed, self?.panel?.isOpen == false { self?.togglePanel() }
                 }
@@ -80,11 +83,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Settings.config.openAtLogin, SMAppService.mainApp.status != .enabled { try? SMAppService.mainApp.register() }
         Log.write("launch: login=\(SMAppService.mainApp.status == .enabled) trackpads=\(Model.shared.trackpads) accessibility=\(AXIsProcessTrusted()) eventTap=\(EventTap.tap != nil)")
         Log.write(Health.report())
+        _ = Analytics.installID
+        // fresh: a new install, about to go through setup. Otherwise an existing install that just updated.
+        if Analytics.firstRun { Analytics.track("app_installed", ["fresh": !Settings.config.welcomed]) }
+        Analytics.track("app_launched", ["accessibility": AXIsProcessTrusted(), "trackpads": Model.shared.trackpads,
+                                         "welcomed": Settings.config.welcomed, "login_item": SMAppService.mainApp.status == .enabled])
+        Analytics.daily()
+        // The first launch after an update that installed itself.
+        if let from = UserDefaults.standard.string(forKey: "updatedFrom") {
+            UserDefaults.standard.removeObject(forKey: "updatedFrom")
+            if from != Updater.current {
+                Log.write("running \(Updater.current), updated from \(from)")
+                Analytics.track("app_updated", ["from": from])
+                HUD.shared.show(symbol: "arrow.down.circle.fill", text: "Updated to \(Updater.current)", hold: 2.5)
+            }
+        }
         if Model.shared.trackpads == 0 { HUD.shared.show(symbol: "exclamationmark.triangle", text: "No trackpad found") }
 
         watchLifecycle()
         Updater.check()
-        updateTimer = Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { _ in Updater.check() }
+        updateTimer = Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { _ in Updater.check(); Analytics.daily() }
+        // Debug: act as if ALLOW was pressed, to check the system prompt and the notch reminder.
+        if CommandLine.arguments.contains("--press-allow") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Model.requestAccessibility() }
+        }
         if !Settings.config.welcomed || CommandLine.arguments.contains("--open-panel") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.togglePanel() }
         }
@@ -99,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Log.write("recover after \(why)")
                 AppDelegate.restartTouches()
                 if let t = EventTap.tap, !CGEvent.tapIsEnabled(tap: t) { CGEvent.tapEnable(tap: t, enable: true) }
+                Analytics.daily()
             }
         }
         ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
@@ -177,6 +200,8 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-hud"), i + 1 < Command
             hud("speaker.wave.2.fill", 0.62, "")
             hud("sun.max.fill", 0.45, "")
             hud("speaker.slash.fill", nil, "Muted")
+            hud("switch.2", nil, "Switch Nook on")
+            hud("checkmark.circle.fill", nil, "Access allowed")
         }
         .padding(30)
         .background(Color(red: 0.12, green: 0.12, blue: 0.14))
@@ -227,6 +252,101 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-panel"), i + 1 < Comma
     app.run()
 }
 
+if let i = CommandLine.arguments.firstIndex(of: "--render-onboarding"), i + 1 < CommandLine.arguments.count {
+    // First run from start to finish: the real panel and the real gesture engine, fed synthetic touches.
+    // Saves a PNG of every state into the folder given and checks that each step ticks itself off.
+    // The macOS grant is the one thing stood in for (accessibility is set by hand). Gestures change nothing on this Mac.
+    guard ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] != nil else {
+        print("set CFFIXED_USER_HOME to a scratch folder first: this run writes a config"); exit(2)
+    }
+    let dir = CommandLine.arguments[i + 1]
+    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    Log.muted = true
+    Shared.lastKey = -100
+    Actions.sink = { _ in }
+    Model.dryRun = true
+    let m = Model.shared
+    m.refresh()
+    m.trackpads = 1; m.accessibility = false; m.welcomed = false
+    m.volume = 0.45; m.muted = false; m.brightness = 0.8; m.hasBrightness = true; m.hasVolume = true
+    m.config.appearance = "dark"
+    m.panelShown = true
+    let host = NSHostingView(rootView: PanelView(solidBackground: true).environmentObject(m))
+    host.frame.size = host.fittingSize
+    let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: 40, y: 40), size: host.frame.size),
+                     styleMask: .borderless, backing: .buffered, defer: false)
+    w.appearance = NSAppearance(named: .darkAqua)
+    w.isOpaque = false
+    w.backgroundColor = .clear
+    w.contentView = host
+    w.orderFrontRegardless()
+
+    var failures = 0
+    func check(_ name: String, _ ok: Bool) { print(ok ? "  ok  " : "  FAIL", name); if !ok { failures += 1 } }
+    func snap(_ name: String) {
+        host.frame.size = host.fittingSize
+        w.setContentSize(host.frame.size)
+        host.layoutSubtreeIfNeeded()
+        let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir + "/" + name + ".png"))
+    }
+    let engine = Engine()
+    var clock = 0.0
+    engine.clock = { clock }
+    func feed(_ frames: [(Double, [Touch])]) { for (t, touches) in frames { clock = t; engine.frame(touches, cfg: Config()) } }
+    func tap(at t: Double, x: Float, y: Float) -> [(Double, [Touch])] {
+        [(t, [Touch(id: 1, x: x, y: y, size: 1, major: 9)]), (t + 0.04, [Touch(id: 1, x: x, y: y, size: 1, major: 9)]), (t + 0.08, [])]
+    }
+    let steps: [(Double, () -> Void)] = [
+        (1.2, {
+            check("first open: setup card shows, nothing ticked", !m.welcomed && !m.accessibility && !m.triedCorner && !m.triedSlide)
+            snap("1-first-open")
+            m.accessibility = true // what the app sets the moment macOS reports the grant
+        }),
+        (1.0, {
+            snap("2-access-allowed")
+            feed(tap(at: 10, x: 0.03, y: 0.97) + tap(at: 10.2, x: 0.03, y: 0.97)) // double-tap, top-left corner
+        }),
+        (0.25, { check("double-tap ticks step 02", m.triedCorner); snap("3-corner-flash") }),
+        (1.0, {
+            snap("4-corner-done")
+            var f: [(Double, [Touch])] = []
+            for k in 0...20 { f.append((20 + Double(k) * 0.016, [Touch(id: 7, x: 0.97, y: 0.3 + 0.4 * Float(k) / 20, size: 1, major: 9)])) }
+            f.append((20.4, []))
+            feed(f) // one finger up the right edge
+        }),
+        (1.0, {
+            check("slide ticks step 03", m.triedSlide)
+            check("setup still on screen as ALL SET", !m.welcomed)
+            snap("5-all-set")
+        }),
+        (2.6, {
+            check("setup card leaves by itself", m.welcomed)
+            check("welcomed is saved to the config", Settings.config.welcomed)
+            snap("6-everyday")
+        }),
+    ]
+    func run(_ k: Int) {
+        guard k < steps.count else { print(failures == 0 ? "all passed" : "\(failures) failed"); exit(failures == 0 ? 0 : 1) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + steps[k].0) { steps[k].1(); run(k + 1) }
+    }
+    run(0)
+    app.run()
+}
+
+// Debug: swap this copy for the app in a local zip, without relaunching: --self-update <zip> <version>. For a scratch copy.
+if let i = CommandLine.arguments.firstIndex(of: "--self-update"), i + 2 < CommandLine.arguments.count {
+    let why = Updater.install(zip: URL(fileURLWithPath: CommandLine.arguments[i + 1]), expecting: CommandLine.arguments[i + 2])
+    print(why ?? "installed"); exit(why == nil ? 0 : 1)
+}
+// Debug: the real check against GitHub, with download and swap, without relaunching. For a scratch copy.
+if CommandLine.arguments.contains("--check-update") {
+    Updater.check { print($0); exit(0) }
+    RunLoop.main.run()
+}
 if CommandLine.arguments.contains("--test") {
     // Gesture engine tests: synthetic touch frames in, recorded gestures out. No trackpad needed.
     Log.muted = true
@@ -307,6 +427,18 @@ if CommandLine.arguments.contains("--test") {
         let ok = Updater.isNewer(a, than: b) == want
         if !ok { failures += 1 }
         print(ok ? "  ok  " : "  FAIL", "\(a) newer than \(b) = \(want)")
+    }
+    do {
+        let why = Updater.signedLikeThis(Bundle.main.bundleURL)
+        if why != nil { failures += 1 }
+        print(why == nil ? "  ok  " : "  FAIL", "this copy passes its own signature check", why ?? "")
+    }
+    print("Analytics")
+    for (action, want) in [("mute", "mute"), ("keys:cmd+shift+4", "keys"), ("shell:say hello", "shell"), ("open:~/Desktop/x", "open"),
+                           ("brightness", "brightness"), ("something:secret", "other"), ("", "other")] {
+        let ok = Analytics.kind(action) == want && !Analytics.enabled // never sends under --test
+        if !ok { failures += 1 }
+        print(ok ? "  ok  " : "  FAIL", "\"\(action)\" is reported as \(want)")
     }
     print(failures == 0 ? "all passed" : "\(failures) failed")
     exit(failures == 0 ? 0 : 1)

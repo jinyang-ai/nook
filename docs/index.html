@@ -107,6 +107,22 @@ html.wiping::view-transition-old(root), .wipeghost {
 .hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px; margin: clamp(8px, 3svh, 36px) 0 clamp(20px, 3.8svh, 40px); }
 h1 { font: 500 clamp(44px, min(7.4vw, 11.5svh), 104px) / .96 var(--serif); letter-spacing: -.035em; }
 h1 i { font-style: normal; color: var(--red); }
+/* What Nook is, in a line. A surge runs through "Superpowers" every few seconds: the bolt strikes, then each letter lifts and flashes red in turn. */
+.power { display: inline-flex; align-items: center; gap: 8px; margin-bottom: clamp(10px, 1.8svh, 18px); padding: 7px 14px 7px 10px; border-radius: 99px;
+         background: var(--soft); font-size: 16px; font-weight: 550; letter-spacing: -.01em; color: var(--mut); white-space: nowrap; }
+.power svg { width: 20px; height: 20px; flex: none; fill: var(--red); }
+.power .sp { font-weight: 700; color: var(--ink); }
+.power .sp span { display: inline-block; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (prefers-reduced-motion: no-preference) {
+  .power circle { animation: strike 5.2s infinite; animation-delay: calc(var(--i) * 28ms); }
+  .power .sp span { animation: surge 5.2s infinite; animation-delay: calc(.3s + var(--i) * 55ms); }
+}
+@keyframes strike { 0%, 2% { opacity: .18; } 5% { opacity: 1; } 9% { opacity: .5; } 12%, 100% { opacity: 1; } }
+@keyframes surge {
+  0%, 9%, 100% { color: var(--ink); transform: none; text-shadow: none; }
+  3.5% { color: var(--red); transform: translateY(-.14em) scale(1.06); text-shadow: 0 0 .7em color-mix(in srgb, var(--red) 55%, transparent); }
+}
 .actions { display: flex; flex-direction: column; gap: 18px; padding-bottom: 6px; }
 .btns { display: flex; gap: 12px; }
 .sub { font-size: 17px; line-height: 1.4; color: var(--mut); }
@@ -369,6 +385,8 @@ footer span:last-child { display: flex; gap: 20px; }
   .brand img { width: 28px; height: 28px; }
   .one .wrap { padding-bottom: 16px; }
   .hero { flex-direction: column; align-items: flex-start; gap: 14px; margin-bottom: 18px; }
+  .power { font-size: 14px; margin-bottom: 12px; }
+  .power svg { width: 18px; height: 18px; }
   .actions { gap: 14px; padding: 0; max-width: 100%; }
   .btns { gap: 8px; flex-wrap: wrap; }
   .btn { height: 46px; font-size: 15px; padding: 0 15px; border-radius: 14px; }
@@ -432,7 +450,10 @@ footer span:last-child { display: flex; gap: 20px; }
 <main class="fold one">
   <div class="wrap">
     <div class="hero">
-    <h1>More from<br>your trackpad<i>.</i></h1>
+    <div class="lead">
+      <p class="power"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="28.89" cy="2.22" r="1.87" style="--i:0"/><circle cx="24.44" cy="6.67" r="1.87" style="--i:1"/><circle cx="28.89" cy="6.67" r="1.87" style="--i:1"/><circle cx="20.00" cy="11.11" r="1.87" style="--i:2"/><circle cx="24.44" cy="11.11" r="1.87" style="--i:2"/><circle cx="15.56" cy="15.56" r="1.87" style="--i:3"/><circle cx="20.00" cy="15.56" r="1.87" style="--i:3"/><circle cx="24.44" cy="15.56" r="1.87" style="--i:3"/><circle cx="28.89" cy="15.56" r="1.87" style="--i:3"/><circle cx="33.33" cy="15.56" r="1.87" style="--i:3"/><circle cx="11.11" cy="20.00" r="1.87" style="--i:4"/><circle cx="15.56" cy="20.00" r="1.87" style="--i:4"/><circle cx="20.00" cy="20.00" r="1.87" style="--i:4"/><circle cx="24.44" cy="20.00" r="1.87" style="--i:4"/><circle cx="28.89" cy="20.00" r="1.87" style="--i:4"/><circle cx="20.00" cy="24.44" r="1.87" style="--i:5"/><circle cx="24.44" cy="24.44" r="1.87" style="--i:5"/><circle cx="15.56" cy="28.89" r="1.87" style="--i:6"/><circle cx="20.00" cy="28.89" r="1.87" style="--i:6"/><circle cx="11.11" cy="33.33" r="1.87" style="--i:7"/></svg><span><b class="sp" aria-hidden="true"><span style="--i:0">S</span><span style="--i:1">u</span><span style="--i:2">p</span><span style="--i:3">e</span><span style="--i:4">r</span><span style="--i:5">p</span><span style="--i:6">o</span><span style="--i:7">w</span><span style="--i:8">e</span><span style="--i:9">r</span><span style="--i:10">s</span></b><span class="vh">Superpowers</span> for your Mac trackpad</span></p>
+      <h1>More from<br>your trackpad<i>.</i></h1>
+    </div>
     <div class="actions">
       <p class="sub"><b>Double-tap a corner</b> to mute, play or lock. <br><b>Slide an edge</b> for volume and brightness.</p>
       <div class="btns">

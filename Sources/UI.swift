@@ -656,7 +656,7 @@ struct LevelsSection: View {
     @EnvironmentObject var m: Model
     var body: some View {
         HStack(spacing: 14) {
-            Dial(title: "BRIGHTNESS", level: m.brightness, available: m.hasBrightness, shown: m.panelShown) { v, editing in
+            Dial(title: "BRIGHTNESS", level: m.brightness, available: m.hasBrightness, shown: m.panelShown, radial: true) { v, editing in
                 if let v { Brightness.set(Float(v), hud: false) }
                 if !editing { Brightness.slideLevel = nil }
             }
@@ -675,6 +675,7 @@ struct Dial: View {
     let level: Double
     let available: Bool
     var shown = true
+    var radial = false
     let onChange: (Double?, Bool) -> Void
     @State private var bootStart: Date? // set each time the panel opens: dots sweep in, number counts up
     @State private var start: Double?
@@ -691,7 +692,7 @@ struct Dial: View {
                     let p = bootProgress(ctx.date)
                     let shownLevel = available ? level * p : 0
                     DotMatrix(level: shownLevel, text: available ? "\(Int((shownLevel * 100).rounded()))" : "--",
-                              glow: active, reveal: p)
+                              glow: active, reveal: p, radial: radial && available)
                 }
                 .padding(9)
             }
@@ -781,11 +782,13 @@ struct DotMatrix: View {
     let text: String
     var glow = false
     var reveal = 1.0 // 0…1: dots switch on in a rising sweep
+    var radial = false // brightness: light spreads from the centre instead of a number
     static let n = 17
 
     var body: some View {
         let ink = scheme == .dark ? N.ink : Color(white: 0.07)
         return Canvas { ctx, size in
+            if radial { drawRadial(&ctx, size, ink); return }
             let n = Self.n
             let p = size.width / CGFloat(n)
             let r = p * 0.34
@@ -826,6 +829,47 @@ struct DotMatrix: View {
             }
         }
         .aspectRatio(1, contentMode: .fit)
+    }
+
+    /// A pool of light: dots within radius `level` are lit, brightest at the core and with a crisp rim,
+    /// so the lit area tracks the screen's actual brightness.
+    func drawRadial(_ ctx: inout GraphicsContext, _ size: CGSize, _ ink: Color) {
+        let n = Self.n
+        let p = size.width / CGFloat(n)
+        let r = p * 0.34
+        let c = CGFloat(n - 1) / 2, rmax = CGFloat(n) / 2 - 0.35
+        let lit = CGFloat(level).squareRoot() // lit *area* tracks brightness, so 25% looks like a quarter
+        let dark = scheme == .dark
+        var rim = Path()
+        for row in 0..<n {
+            for col in 0..<n {
+                let dx = CGFloat(col) - c, dy = CGFloat(row) - c
+                let dist = (dx * dx + dy * dy).squareRoot()
+                if dist > rmax { continue }
+                let d = dist / rmax // 0 at the core, 1 at the edge
+                if reveal < 1, Double(d) > reveal * 1.15 { continue } // boot: light blooms outward
+                let rect = CGRect(x: (CGFloat(col) + 0.5) * p - r, y: (CGFloat(row) + 0.5) * p - r, width: r * 2, height: r * 2)
+                let dot = Path(ellipseIn: rect)
+                let opacity: Double
+                if level <= 0.001 {
+                    opacity = d < 0.01 ? 0.35 : (dark ? 0.09 : 0.1) // off: just an ember at the core
+                } else if d <= lit {
+                    if lit - d < 1.1 / rmax { rim.addPath(Path(ellipseIn: rect.insetBy(dx: -0.4, dy: -0.4))); continue }
+                    let t = Double(d / max(lit, 0.001)) // 0 core … 1 rim
+                    opacity = 0.95 - 0.6 * pow(t, 0.7)  // bright core, softer toward the rim
+                } else {
+                    opacity = dark ? 0.09 : 0.1
+                }
+                ctx.fill(dot, with: .color(ink.opacity(opacity)))
+            }
+        }
+        if glow {
+            var g = ctx
+            g.addFilter(.shadow(color: ink.opacity(dark ? 0.8 : 0.3), radius: 4))
+            g.fill(rim, with: .color(ink))
+        } else {
+            ctx.fill(rim, with: .color(ink))
+        }
     }
 }
 

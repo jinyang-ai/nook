@@ -18,16 +18,56 @@ enum Theme {
 
 enum Haptic {
     static var enabled: Bool { Settings.config.haptics }
-    /// Light click: slider detents, ends of a range.
-    static func tick() { if enabled { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) } }
-    /// Firmer: a corner action fired.
-    static func thunk() { if enabled { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now) } }
+    private static func play(_ p: NSHapticFeedbackManager.FeedbackPattern) {
+        if enabled { NSHapticFeedbackManager.defaultPerformer.perform(p, performanceTime: .now) }
+    }
+    /// Light click: slider steps.
+    static func tick() { play(.alignment) }
+    /// Firmer: the second tap of a double-tap landed, so the action is about to run.
+    static func thunk() { play(.levelChange) }
+    /// First tap landed in a corner: the corner is armed.
+    static func arm() { play(.alignment) }
+    /// An edge slide just engaged (a wrist never gets this).
+    static func grab() { play(.generic) }
+    /// Pushing past 0% or 100%: two quick knocks, like hitting a wall.
+    static func wall() {
+        play(.levelChange)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.075) { play(.levelChange) }
+    }
 
-    /// Ticks when a level crosses a 10% detent or hits either end.
+    private static var lastT = 0.0
+    private static var speed = 0.0
+
+    /// Step clicks that adapt to speed: every 5% when slow and precise, 10% normally, 20% on a fast swipe.
+    /// 50% gets a firmer click; reaching either end gets one too.
     static func detents(from old: Double, to new: Double) {
         guard old != new else { return }
-        if (new <= 0 && old > 0) || (new >= 1 && old < 1) { tick(); return }
-        if Int((old * 10).rounded(.down)) != Int((new * 10).rounded(.down)) { tick() }
+        let t = now()
+        let dt = t - lastT
+        lastT = t
+        let v = dt > 0.25 ? 0 : abs(new - old) / max(dt, 0.004) // level per second
+        speed = dt > 0.25 ? v : speed * 0.7 + v * 0.3
+        if (new <= 0 && old > 0) || (new >= 1 && old < 1) { thunk(); return }
+        if (old < 0.5) != (new < 0.5) { thunk(); return }
+        let step = speed < 0.35 ? 0.05 : (speed < 1.2 ? 0.10 : 0.20)
+        if Int((old / step).rounded(.down)) != Int((new / step).rounded(.down)) { tick() }
+    }
+}
+
+/// Tracks a slide pushing past either end: one wall knock per push, and the notch tab stretches.
+enum Overscroll {
+    private static var amount = 0.0
+    private static var knocked = false
+    static func push(_ delta: Double) {
+        amount += abs(delta)
+        if !knocked, amount > 0.015 { knocked = true; Haptic.wall() }
+        HUD.shared.stretch(min(1, amount / 0.12))
+    }
+    static func reset() {
+        guard amount > 0 || knocked else { return }
+        amount = 0
+        knocked = false
+        HUD.shared.stretch(0)
     }
 }
 
@@ -148,7 +188,6 @@ final class Model: ObservableObject {
     }
 
     func flashCorner(_ c: Corner) {
-        Haptic.thunk()
         flash = c
         flashCount += 1
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in if self?.flash == c { self?.flash = nil } }
@@ -485,11 +524,11 @@ struct LevelsSection: View {
     @EnvironmentObject var m: Model
     var body: some View {
         HStack(spacing: 14) {
-            Dial(title: "BRIGHTNESS", level: m.brightness, available: m.hasBrightness) { v, editing in
+            Dial(title: "BRIGHTNESS", level: m.brightness, available: m.hasBrightness, shown: m.panelShown) { v, editing in
                 if let v { Brightness.set(Float(v), hud: false) }
                 if !editing { Brightness.slideLevel = nil }
             }
-            Dial(title: m.muted ? "MUTED" : "VOLUME", level: m.muted ? 0 : m.volume, available: m.hasVolume) { v, editing in
+            Dial(title: m.muted ? "MUTED" : "VOLUME", level: m.muted ? 0 : m.volume, available: m.hasVolume, shown: m.panelShown) { v, editing in
                 if let v { Audio.apply(Float32(v), hud: false) }
                 if !editing { Audio.end() }
             }
@@ -503,7 +542,9 @@ struct Dial: View {
     let title: String
     let level: Double
     let available: Bool
+    var shown = true
     let onChange: (Double?, Bool) -> Void
+    @State private var bootStart: Date? // set each time the panel opens: dots sweep in, number counts up
     @State private var start: Double?
     @State private var last = 0.0
     @State private var hover = false
@@ -514,8 +555,13 @@ struct Dial: View {
             ZStack {
                 Circle().fill(Color.black)
                 Circle().strokeBorder(Color.white.opacity(active ? 0.5 : (hover ? 0.28 : 0.12)), lineWidth: 1)
-                DotMatrix(level: available ? level : 0, text: available ? "\(Int((level * 100).rounded()))" : "--", glow: active)
-                    .padding(9)
+                TimelineView(.animation(paused: bootStart == nil)) { ctx in
+                    let p = bootProgress(ctx.date)
+                    let shownLevel = available ? level * p : 0
+                    DotMatrix(level: shownLevel, text: available ? "\(Int((shownLevel * 100).rounded()))" : "--",
+                              glow: active, reveal: p)
+                }
+                .padding(9)
             }
             .frame(width: 147, height: 147)
             .scaleEffect(active ? 1.025 : 1)
@@ -551,6 +597,18 @@ struct Dial: View {
             .animation(Theme.snappy, value: title)
         }
         .help(available ? "Drag up or down to change \(title.lowercased())" : "Not available on this Mac")
+        .onChange(of: shown) { _, open in
+            guard open else { return }
+            bootStart = Date()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { bootStart = nil }
+        }
+    }
+
+    /// 0→1 over 0.55s with an ease-out; 1 when not booting.
+    func bootProgress(_ date: Date) -> Double {
+        guard let b = bootStart else { return 1 }
+        let t = min(1, max(0, date.timeIntervalSince(b) / 0.55))
+        return 1 - pow(1 - t, 3)
     }
 }
 
@@ -589,6 +647,7 @@ struct DotMatrix: View {
     let level: Double
     let text: String
     var glow = false
+    var reveal = 1.0 // 0…1: dots switch on in a rising sweep
     static let n = 17
 
     var body: some View {
@@ -605,6 +664,10 @@ struct DotMatrix: View {
                 for col in 0..<n {
                     let dx = CGFloat(col) - c, dy = CGFloat(row) - c
                     if dx * dx + dy * dy > rmax * rmax { continue }
+                    if reveal < 1 {
+                        let order = (Double(n - 1 - row) + Double((col * 7 + row * 3) % 5) * 0.4) / Double(n + 2)
+                        if order > reveal { continue }
+                    }
                     let rect = CGRect(x: (CGFloat(col) + 0.5) * p - r, y: (CGFloat(row) + 0.5) * p - r, width: r * 2, height: r * 2)
                     let inBox = col >= ox - 1 && col <= ox + w && row >= oy - 1 && row <= oy + 7
                     if lit.contains((col - ox) * 100 + (row - oy)), col >= ox, row >= oy {
@@ -1003,6 +1066,8 @@ final class HUDState: ObservableObject {
     @Published var text = ""
     @Published var visible = false
     @Published var bump = 0            // bumps when a level hits 0% or 100%
+    @Published var stretch: CGFloat = 0 // 0…1 while a slide pushes past an end
+    @Published var shows = 0           // replays the glyph animation for each message
     @Published var width: CGFloat = 240
     @Published var topInset: CGFloat = 32 // notch / menu bar height: the black area the tab grows out of
 }
@@ -1035,12 +1100,16 @@ struct HUDView: View {
         VStack(spacing: 0) {
             Color.clear.frame(height: s.topInset)
             HStack(spacing: 10) {
-                Image(systemName: s.symbol)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: s.bump)
-                    .frame(width: 16)
+                if s.level == nil, let rows = DotGlyph.rows(for: s.symbol) {
+                    DotGlyphView(rows: rows).id(s.shows)
+                } else {
+                    Image(systemName: s.symbol)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .contentTransition(.symbolEffect(.replace))
+                        .symbolEffect(.bounce, value: s.bump)
+                        .frame(width: 16)
+                }
                 if let level = s.level {
                     // Dot row: one dot per 1/16th, lit up to the level.
                     HStack(spacing: 0) {
@@ -1048,7 +1117,7 @@ struct HUDView: View {
                             let on = (Double(i) + 0.5) / 16 <= level
                             Circle().fill(on ? Color.white : Color.white.opacity(0.16))
                                 .frame(width: 4.5, height: 4.5)
-                                .shadow(color: .white.opacity(on ? 0.5 : 0), radius: 2.5)
+                                .shadow(color: .white.opacity(on ? 0.5 + 0.4 * s.stretch : 0), radius: 2.5 + 3 * s.stretch)
                                 .frame(maxWidth: .infinity)
                         }
                     }
@@ -1079,10 +1148,75 @@ struct HUDView: View {
         }
         .frame(width: s.width)
         .background(NotchShape().fill(Color.black))
+        // Rubber-band when a slide pushes past 0% or 100%.
+        .scaleEffect(x: 1 + 0.05 * s.stretch, y: 1 + 0.14 * s.stretch, anchor: .top)
         .scaleEffect(x: s.visible ? 1 : 0.82, y: s.visible ? 1 : 0.35, anchor: .top)
         .opacity(s.visible ? 1 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, .dark)
+    }
+}
+
+extension HUD {
+    /// 0…1: how far a slide is pushing past an end. 0 springs back.
+    func stretch(_ x: Double) {
+        if x == 0 {
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.45)) { state.stretch = 0 }
+        } else {
+            withAnimation(.interactiveSpring(response: 0.15, dampingFraction: 0.85)) { state.stretch = CGFloat(x) }
+        }
+    }
+}
+
+/// 9×7 dot icons for corner actions, shown in the notch.
+enum DotGlyph {
+    static func rows(for symbol: String) -> [String]? {
+        if symbol.hasPrefix("speaker.slash") { return mute }
+        if symbol.hasPrefix("speaker") { return sound }
+        switch symbol {
+        case "playpause.fill": return play
+        case "forward.fill": return next
+        case "backward.fill": return next.map { String($0.reversed()) }
+        case "camera.viewfinder": return shot
+        case "rectangle.3.group": return mission
+        default: return nil
+        }
+    }
+    static let mute = ["...#.....", "..##.....", "####.#.#.", "####..#..", "####.#.#.", "..##.....", "...#....."]
+    static let sound = ["...#...#.", "..##.#..#", "####..#.#", "####..#.#", "####..#.#", "..##.#..#", "...#...#."]
+    static let play = ["#.....#.#", "##....#.#", "###...#.#", "####..#.#", "###...#.#", "##....#.#", "#.....#.#"]
+    static let next = ["#...#...#", "##..##..#", "###.###.#", "#########", "###.###.#", "##..##..#", "#...#...#"]
+    static let shot = ["###...###", "#.......#", ".........", "....#....", ".........", "#.......#", "###...###"]
+    static let mission = ["####.####", "#..#.#..#", "####.####", ".........", "..#####..", "..#...#..", "..#####.."]
+}
+
+/// Dots fly in from a scatter and snap into the icon.
+struct DotGlyphView: View {
+    let rows: [String]
+    @State private var on = false
+    static let pitch: CGFloat = 3
+
+    var body: some View {
+        let cells: [(Int, Int)] = rows.enumerated().flatMap { r, row in
+            row.enumerated().compactMap { c, ch in ch == "#" ? (c, r) : nil }
+        }
+        let p = Self.pitch
+        ZStack(alignment: .topLeading) {
+            ForEach(cells.indices, id: \.self) { i in
+                let (c, r) = cells[i]
+                let sx = CGFloat((c * 7 + r * 13) % 11) / 11 - 0.5
+                let sy = CGFloat((c * 5 + r * 3) % 9) / 9 - 0.5
+                Circle().fill(Color.white)
+                    .frame(width: 2.4, height: 2.4)
+                    .scaleEffect(on ? 1 : 0.2)
+                    .offset(x: CGFloat(c) * p + (on ? 0 : sx * 26), y: CGFloat(r) * p + (on ? 0 : sy * 18))
+                    .opacity(on ? 1 : 0)
+                    .animation(.spring(response: 0.36, dampingFraction: 0.62).delay(Double(i) * 0.007), value: on)
+            }
+        }
+        .frame(width: 9 * p, height: 7 * p, alignment: .topLeading)
+        .shadow(color: .white.opacity(0.35), radius: 2)
+        .onAppear { on = true }
     }
 }
 
@@ -1123,6 +1257,7 @@ final class HUD {
         // The open panel already shows levels; don't double up.
         if level != nil, (NSApp.delegate as? AppDelegate)?.panel?.isOpen == true { return }
         if let level, let old = state.level, (level >= 1 && old < 1) || (level <= 0 && old > 0) { state.bump += 1 }
+        if level == nil { state.shows += 1 }
         withAnimation(Theme.snappy) {
             state.symbol = symbol
             state.level = level
@@ -1134,7 +1269,7 @@ final class HUD {
             let g = HUD.geometry(for: screen)
             state.width = g.width
             state.topInset = g.top
-            let h = g.top + HUDView.contentHeight + 4
+            let h = g.top + HUDView.contentHeight + 16 // headroom for the rubber-band stretch
             let frame = NSRect(x: screen.frame.midX - g.width / 2, y: screen.frame.maxY - h, width: g.width, height: h)
             if panel.frame != frame { panel.setFrame(frame, display: false) }
         }

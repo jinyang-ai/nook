@@ -256,6 +256,11 @@ final class Engine {
                 }
                 if tr.blocked != nil { tr.edge = nil; tr.corner = nil }
                 tracks[tc.id] = tr
+                // Corner touch-down haptics: the finger is still on the glass, so these are felt.
+                if let c = tr.corner, touches.count == 1 {
+                    let second = lastTap.map { $0.corner == c && t - $0.t < cfg.doubleTapWindow } ?? false
+                    DispatchQueue.main.async { second ? Haptic.thunk() : Haptic.arm() }
+                }
             }
         }
 
@@ -286,6 +291,7 @@ final class Engine {
                 if let a = tr.anchor {
                     DispatchQueue.main.async { CGWarpMouseCursorPosition(a); CGAssociateMouseAndMouseCursorPosition(1) }
                 }
+                DispatchQueue.main.async { Haptic.grab() }
                 dlog("slide start \(edge)")
                 Actions.slide(edge, delta: Double(dy) * cfg.sensitivity, cfg)
             }
@@ -295,7 +301,7 @@ final class Engine {
     func endSlide() {
         slide = nil
         Shared.sliding = false
-        DispatchQueue.main.async { Audio.end(); Brightness.slideLevel = nil }
+        DispatchQueue.main.async { Audio.end(); Brightness.slideLevel = nil; Overscroll.reset() }
         dlog("slide end")
     }
 
@@ -547,6 +553,7 @@ enum Audio {
 
     static func nudge(_ delta: Double) {
         guard begin(), let l = slideLevel else { return }
+        if (l >= 1 && delta > 0) || (l <= 0 && delta < 0) { Overscroll.push(delta) } else { Overscroll.reset() }
         apply(Float32(Double(l) + delta), hud: true)
     }
 
@@ -620,6 +627,7 @@ enum Brightness {
         guard let base = slideLevel ?? current() else {
             HUD.shared.show(symbol: "sun.max", text: "Built-in display not available"); return
         }
+        if (base >= 1 && delta > 0) || (base <= 0 && delta < 0) { Overscroll.push(delta) } else { Overscroll.reset() }
         set(Float(Double(base) + delta), hud: true)
     }
 

@@ -168,8 +168,6 @@ final class Model: ObservableObject {
     struct Update: Equatable { let version: String; let url: URL }
     @Published var update: Update?
     @Published var welcomed = Settings.config.welcomed
-    @Published var triedCorner = false
-    @Published var triedSlide = false
     var hasVolume = true
     var hasBrightness = true
 
@@ -212,7 +210,6 @@ final class Model: ObservableObject {
 
     func flashCorner(_ c: Corner) {
         flash = c
-        triedCorner = true
         // Echo in the menu bar: the corner's dot swells, then settles.
         if let button = (NSApp.delegate as? AppDelegate)?.status.button {
             button.image = StatusIcon.make(lit: c)
@@ -557,26 +554,29 @@ struct PowerChip: View {
 /// Accessibility comes first, because most corner actions do nothing without it.
 struct WelcomeStrip: View {
     @EnvironmentObject var m: Model
-    var allDone: Bool { m.accessibility && m.triedCorner && m.triedSlide }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(allDone ? "ALL SET" : "SET UP · 3 STEPS").font(N.mono(10.5, .semibold)).tracking(1)
-                    .contentTransition(.opacity)
+                Text("SET UP · 2 STEPS").font(N.mono(10.5, .semibold)).tracking(1)
                 Spacer()
-                TextButton(allDone ? "DONE ✓" : "SKIP") { Model.shared.finishWelcome() }
+                TextButton("SKIP") { Tutorial.shared.finish(skipped: true); Model.shared.finishWelcome() }
                     .padding(.trailing, -8)
             }
             HStack(spacing: 8) {
-                step("01", "ALLOW ACCESSIBILITY", done: m.accessibility)
+                step("01", "ALLOW ACCESSIBILITY", done: m.accessibility, dot: m.accessibility)
                 if !m.accessibility {
                     InvertButton("ALLOW →") { Model.requestAccessibility() }
                 }
             }
             .frame(height: 24)
-            step("02", "DOUBLE-TAP ANY CORNER", done: m.triedCorner)
-            step("03", "SLIDE ONE FINGER UP AN EDGE", done: m.triedSlide)
+            HStack(spacing: 8) {
+                step("02", "TAKE THE WALKTHROUGH", done: false, dot: !m.accessibility)
+                if m.accessibility {
+                    InvertButton("START →") { Tutorial.shared.start() }
+                }
+            }
+            .frame(height: 24)
             Text(hint)
                 .font(N.mono(8.5)).tracking(1).foregroundStyle(N.dim)
                 .contentTransition(.opacity)
@@ -586,27 +586,21 @@ struct WelcomeStrip: View {
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
             .strokeBorder(N.ink.opacity(0.35), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [0.01, 4])))
         .animation(Theme.spring, value: m.accessibility)
-        .animation(Theme.snappy, value: allDone)
-        .onChange(of: allDone) { _, done in
-            if done { DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { Model.shared.finishWelcome() } }
-        }
     }
 
     /// One line under the steps: always says what to do next.
     var hint: String {
-        if allDone { return "NOOK LIVES IN YOUR MENU BAR. CLICK A LABEL BELOW TO CHANGE IT." }
         if !m.accessibility { return "A LIST OPENS. FLIP THE SWITCH NEXT TO NOOK. THAT SWITCH IS THE PERMISSION." }
-        if !m.triedCorner { return "ON YOUR TRACKPAD: TAP TWICE, QUICKLY, RIGHT IN A CORNER." }
-        return "REST ONE FINGER ON THE LEFT OR RIGHT EDGE, THEN SLIDE UP."
+        return "A SMALL TRACKPAD APPEARS ON SCREEN. TRY EACH GESTURE FOR REAL. UNDER A MINUTE."
     }
 
-    func step(_ n: String, _ text: String, done: Bool) -> some View {
+    func step(_ n: String, _ text: String, done: Bool, dot: Bool) -> some View {
         HStack(spacing: 8) {
             Text(n).font(N.mono(9.5)).foregroundStyle(N.faint)
             Text(text).font(N.mono(9.5, .medium)).tracking(1).foregroundStyle(done ? N.dim : N.ink)
                 .strikethrough(done, color: N.dim)
             Spacer()
-            if done || text != "ALLOW ACCESSIBILITY" {
+            if dot {
                 ZStack {
                     Circle().strokeBorder(N.ink.opacity(done ? 0 : 0.3), lineWidth: 1)
                     Circle().fill(done ? N.red : Color.clear).scaleEffect(done ? 1 : 0.2)
@@ -1111,7 +1105,8 @@ struct SettingsSection: View {
                 value("\(Int((m.config.edgeWidth * 100).rounded()))%")
             }
             row("HAPTICS") { DotSwitch(on: m.config.haptics) { m.update { $0.haptics.toggle() } } }
-            row("OPEN AT LOGIN", last: true) { DotSwitch(on: m.login) { m.toggleLogin() } }
+            row("OPEN AT LOGIN") { DotSwitch(on: m.login) { m.toggleLogin() } }
+            row("WALKTHROUGH", last: true) { TextButton("REPLAY →") { Tutorial.shared.start() }.padding(.trailing, -8) }
         }
     }
 

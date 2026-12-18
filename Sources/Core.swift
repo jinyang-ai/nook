@@ -212,6 +212,12 @@ enum Shared {
         get { lock.lock(); defer { lock.unlock() }; return _panelOpen }
         set { lock.lock(); _panelOpen = newValue; lock.unlock() }
     }
+    private static var _tutorial = false
+    /// True while the walkthrough is on screen: gestures are reported to it as well as running.
+    static var tutorial: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _tutorial }
+        set { lock.lock(); _tutorial = newValue; lock.unlock() }
+    }
     private static var _lastKey = -100.0
     static var lastKey: Double {
         get { lock.lock(); defer { lock.unlock() }; return _lastKey }
@@ -360,7 +366,7 @@ final class Engine {
                 slidThisSequence = true
                 Shared.sliding = true
                 if let a = tr.anchor { EventTap.pin(at: a) }
-                DispatchQueue.main.async { Haptic.grab(); Model.shared.triedSlide = true }
+                DispatchQueue.main.async { Haptic.grab() }
                 Analytics.count("slide_" + Analytics.kind(edge == .left ? cfg.leftEdge : cfg.rightEdge))
                 dlog("slide start \(edge)")
                 Actions.slide(edge, delta: Double(dy) * cfg.sensitivity, cfg)
@@ -503,6 +509,10 @@ final class TouchListener {
         let engine = engines[key] ?? Engine()
         engines[key] = engine
         engine.frame(touches, cfg: Settings.config)
+        if Shared.tutorial {
+            let points = touches.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }
+            DispatchQueue.main.async { Tutorial.shared.touches(points) }
+        }
     }
 }
 
@@ -513,6 +523,10 @@ enum Actions {
     nonisolated(unsafe) static var sink: ((String) -> Void)?
 
     static func slide(_ edge: Edge, delta: Double, _ cfg: Config) {
+        if Shared.tutorial {
+            let travel = delta / max(cfg.sensitivity, 0.01) // share of the trackpad's height, up is positive
+            DispatchQueue.main.async { Tutorial.shared.slid(edge, travel: travel) }
+        }
         if let sink { sink("slide \(edge == .left ? "left" : "right")"); return }
         let kind = edge == .left ? cfg.leftEdge : cfg.rightEdge
         DispatchQueue.main.async {
@@ -525,6 +539,10 @@ enum Actions {
     }
 
     static func corner(_ c: Corner, _ cfg: Config) {
+        if Shared.tutorial {
+            let action = cfg.corners[c.rawValue] ?? "none"
+            DispatchQueue.main.async { Tutorial.shared.tapped(c, action) }
+        }
         if let sink { sink("corner \(c.rawValue)"); return }
         let action = cfg.corners[c.rawValue] ?? "none"
         Log.write("double tap \(c.rawValue) -> \(action) (accessibility: \(AXIsProcessTrusted()))")

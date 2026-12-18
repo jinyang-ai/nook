@@ -71,8 +71,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     Log.write("accessibility granted, event tap installed")
                     Analytics.track("setup_access_granted")
                     HUD.shared.show(symbol: "checkmark.circle.fill", text: "Access allowed")
-                    // Mid-setup the panel closed when they clicked into System Settings: bring it back for step 02.
-                    if !Model.shared.welcomed, self?.panel?.isOpen == false { self?.togglePanel() }
+                    // Mid-setup, with the switch just flipped: put the trackpad on screen for the walkthrough.
+                    if !Model.shared.welcomed {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { Tutorial.shared.start() }
+                    }
                 }
             }
         }
@@ -107,7 +109,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--press-allow") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Model.requestAccessibility() }
         }
-        if !Settings.config.welcomed || CommandLine.arguments.contains("--open-panel") {
+        // Debug: --tutorial shows the first-run walkthrough straight away.
+        let lesson = CommandLine.arguments.contains("--tutorial")
+            || (!Settings.config.welcomed && AXIsProcessTrusted() && Model.shared.trackpads > 0) // access is already there
+        if lesson {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { Tutorial.shared.start() }
+        } else if !Settings.config.welcomed || CommandLine.arguments.contains("--open-panel") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.togglePanel() }
         }
     }
@@ -223,7 +230,6 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-panel"), i + 1 < Comma
     m.trackpads = 1
     m.accessibility = !CommandLine.arguments.contains("--issue")
     m.welcomed = !CommandLine.arguments.contains("--welcome")
-    if CommandLine.arguments.contains("--welcome-half") { m.welcomed = false; m.triedCorner = true }
     if let j = CommandLine.arguments.firstIndex(of: "--volume"), j + 1 < CommandLine.arguments.count {
         m.volume = Double(CommandLine.arguments[j + 1]) ?? m.volume
     }
@@ -254,7 +260,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-panel"), i + 1 < Comma
 
 if let i = CommandLine.arguments.firstIndex(of: "--render-onboarding"), i + 1 < CommandLine.arguments.count {
     // First run from start to finish: the real panel and the real gesture engine, fed synthetic touches.
-    // Saves a PNG of every state into the folder given and checks that each step ticks itself off.
+    // Saves a PNG of every state into the folder given and checks that the walkthrough moves on only when each gesture is done.
     // The macOS grant is the one thing stood in for (accessibility is set by hand). Gestures change nothing on this Mac.
     guard ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] != nil else {
         print("set CFFIXED_USER_HOME to a scratch folder first: this run writes a config"); exit(2)
@@ -265,13 +271,14 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-onboarding"), i + 1 < 
     app.setActivationPolicy(.accessory)
     Log.muted = true
     Shared.lastKey = -100
-    Actions.sink = { _ in }
+    var fired: [String] = []
+    Actions.sink = { fired.append($0) }
     Model.dryRun = true
     let m = Model.shared
     m.refresh()
     m.trackpads = 1; m.accessibility = false; m.welcomed = false
     m.volume = 0.45; m.muted = false; m.brightness = 0.8; m.hasBrightness = true; m.hasVolume = true
-    m.config.appearance = "dark"
+    m.config.appearance = CommandLine.arguments.contains("--light") ? "light" : "dark"
     m.panelShown = true
     let host = NSHostingView(rootView: PanelView(solidBackground: true).environmentObject(m))
     host.frame.size = host.fittingSize
@@ -300,33 +307,103 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-onboarding"), i + 1 < 
     func tap(at t: Double, x: Float, y: Float) -> [(Double, [Touch])] {
         [(t, [Touch(id: 1, x: x, y: y, size: 1, major: 9)]), (t + 0.04, [Touch(id: 1, x: x, y: y, size: 1, major: 9)]), (t + 0.08, [])]
     }
+    func doubleTap(at t: Double, x: Float, y: Float) -> [(Double, [Touch])] { tap(at: t, x: x, y: y) + tap(at: t + 0.2, x: x, y: y) }
+    func slide(at t: Double, x: Float, from: Float = 0.3, to: Float = 0.75) -> [(Double, [Touch])] { // one finger along an edge
+        var f: [(Double, [Touch])] = []
+        for k in 0...26 { f.append((t + Double(k) * 0.016, [Touch(id: 7, x: x, y: from + (to - from) * Float(min(k, 20)) / 20, size: 1, major: 9)])) }
+        return f + [(t + 0.5, [])]
+    }
+    let lesson = Tutorial.shared
+    func snapLesson(_ name: String) {
+        guard let v = lesson.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { check("tutorial window for \(name)", false); return }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir + "/" + name + ".png"))
+    }
     let steps: [(Double, () -> Void)] = [
         (1.2, {
-            check("first open: setup card shows, nothing ticked", !m.welcomed && !m.accessibility && !m.triedCorner && !m.triedSlide)
+            check("first open: setup card shows, access not yet allowed", !m.welcomed && !m.accessibility)
             snap("1-first-open")
             m.accessibility = true // what the app sets the moment macOS reports the grant
         }),
-        (1.0, {
-            snap("2-access-allowed")
-            feed(tap(at: 10, x: 0.03, y: 0.97) + tap(at: 10.2, x: 0.03, y: 0.97)) // double-tap, top-left corner
+        (1.0, { snap("2-access-allowed"); lesson.start() }), // the app starts it by itself once access is granted
+        (0.9, {
+            check("walkthrough opens on the left edge, five steps", lesson.isOpen && Shared.tutorial && lesson.steps.count == 5
+                  && lesson.current == .slide(.left, "brightness") && lesson.phase == .touch)
+            snapLesson("3-touch-here")
+            feed(doubleTap(at: 10, x: 0.03, y: 0.97)) // top-left is play: still runs, but is not what was asked
         }),
-        (0.25, { check("double-tap ticks step 02", m.triedCorner); snap("3-corner-flash") }),
-        (1.0, {
-            snap("4-corner-done")
-            var f: [(Double, [Touch])] = []
-            for k in 0...20 { f.append((20 + Double(k) * 0.016, [Touch(id: 7, x: 0.97, y: 0.3 + 0.4 * Float(k) / 20, size: 1, major: 9)])) }
-            f.append((20.4, []))
-            feed(f) // one finger up the right edge
+        (0.3, {
+            check("another corner still runs for real and does not move the step", fired == ["corner topLeft"] && lesson.index == 0 && !lesson.done)
+            feed(slide(at: 20, x: 0.97, from: 0.75, to: 0.3))
         }),
-        (1.0, {
-            check("slide ticks step 03", m.triedSlide)
-            check("setup still on screen as ALL SET", !m.welcomed)
-            snap("5-all-set")
+        (0.3, {
+            check("sliding the other edge does not pass the step", lesson.index == 0 && lesson.phase == .touch)
+            lesson.touches([CGPoint(x: 0.5, y: 0.5)])
+            check("a touch in the middle is not the edge", lesson.phase == .touch)
+            lesson.touches([CGPoint(x: 0.04, y: 0.7)])
+            check("touching the left edge asks for the slide down", lesson.phase == .down)
         }),
-        (2.6, {
-            check("setup card leaves by itself", m.welcomed)
-            check("welcomed is saved to the config", Settings.config.welcomed)
-            snap("6-everyday")
+        (0.5, {
+            lesson.touches([])
+            snapLesson("4-slide-down")
+            feed(slide(at: 30, x: 0.03))
+        }),
+        (0.3, {
+            check("sliding up first does not count", lesson.phase == .down && lesson.travel == 0)
+            feed(slide(at: 32, x: 0.03, from: 0.75, to: 0.55))
+        }),
+        (0.3, {
+            check("a short slide down is not enough", lesson.phase == .down && lesson.travel > 0.3 && lesson.travel < 1)
+            m.brightness = 0.55
+            lesson.touches([CGPoint(x: 0.04, y: 0.55)])
+            snapLesson("5-sliding-down")
+            feed(slide(at: 34, x: 0.03, from: 0.55, to: 0.3))
+        }),
+        (0.5, {
+            check("halfway down asks for the slide back up", lesson.phase == .up && !lesson.done)
+            lesson.touches([])
+            snapLesson("6-slide-up")
+            feed(slide(at: 36, x: 0.03))
+        }),
+        (0.3, {
+            check("down then up completes the step", lesson.done && lesson.index == 0)
+            m.brightness = 0.8
+            snapLesson("7-left-edge-done")
+        }),
+        (1.5, {
+            check("moves on to the right edge", lesson.current == .slide(.right, "volume") && !lesson.done && lesson.phase == .touch)
+            lesson.touches([CGPoint(x: 0.97, y: 0.7)])
+            feed(slide(at: 40, x: 0.97, from: 0.75, to: 0.3) + slide(at: 42, x: 0.97))
+        }),
+        (1.8, {
+            lesson.touches([])
+            check("right edge down and up moves on to mute", lesson.current == .corner(.topRight, "mute"))
+            snapLesson("8-mute")
+            feed(doubleTap(at: 50, x: 0.97, y: 0.97))
+        }),
+        (0.3, {
+            check("first double-tap mutes for real and the step waits for a second", lesson.muteTaps == 1 && !lesson.done && fired.contains("corner topRight"))
+            snapLesson("9-muted")
+            feed(doubleTap(at: 60, x: 0.97, y: 0.97))
+        }),
+        (1.8, {
+            check("second double-tap moves on to screenshot", lesson.current == .corner(.bottomRight, Tutorial.screenshot))
+            feed(doubleTap(at: 70, x: 0.97, y: 0.03))
+        }),
+        (0.3, {
+            check("screenshot runs for real and completes the step", lesson.done && fired.contains("corner bottomRight"))
+            snapLesson("10-screenshot-done")
+        }),
+        (1.5, {
+            check("last screen shows the two corners left", lesson.current == .finale && lesson.rest == [.topLeft, .bottomLeft])
+            snapLesson("11-finale")
+            check("setup is not over until Done", !m.welcomed)
+            lesson.finish(skipped: false)
+        }),
+        (0.8, {
+            check("Done closes the walkthrough", !lesson.isOpen && !Shared.tutorial)
+            check("welcomed is saved to the config", m.welcomed && Settings.config.welcomed)
+            snap("12-everyday")
         }),
     ]
     func run(_ k: Int) {

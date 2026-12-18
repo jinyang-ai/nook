@@ -119,7 +119,6 @@ final class Model: ObservableObject {
     @Published var login = false
     @Published var trackpads = 0
     @Published var panelShown = false
-    @Published var touches: [Touch] = []
     var hasVolume = true
     var hasBrightness = true
 
@@ -224,286 +223,196 @@ extension View {
     }
 }
 
-// MARK: - Panel
+// MARK: - Panel (native controls, laid out like a macOS menu bar extra)
 
 struct PanelView: View {
     @EnvironmentObject var m: Model
-    var solidBackground = false // for rendering to an image
+    var solidBackground = false // for snapshots
     static let shadowPad: CGFloat = 26
-    static let radius: CGFloat = 26
+    static let width: CGFloat = 320
+
+    enum Issue: Equatable { case noTrackpad, noAccess }
+    var issue: Issue? { m.trackpads == 0 ? .noTrackpad : (!m.accessibility ? .noAccess : nil) }
 
     var body: some View {
-        VStack(spacing: 12) {
-            header.appear(0, shown)
-            TrackpadView().appear(1, shown)
-            SettingsGroup(rows: [
-                AnyView(MenuRow(icon: "rectangle.lefthalf.inset.filled", title: "Left edge", edge: \.leftEdge)),
-                AnyView(MenuRow(icon: "rectangle.righthalf.inset.filled", title: "Right edge", edge: \.rightEdge)),
-            ]).appear(2, shown)
-            SettingsGroup(rows: [
-                AnyView(SliderRow(icon: "gauge.with.dots.needle.67percent", title: "Speed",
-                                  value: m.config.sensitivity, range: 0.5...3, step: 0.25,
-                                  label: String(format: "%.2g×", m.config.sensitivity)) { v in m.update { $0.sensitivity = v } }),
-                AnyView(SliderRow(icon: "arrow.left.and.right", title: "Edge width",
-                                  value: m.config.edgeWidth, range: 0.06...0.22, step: 0.01,
-                                  label: "\(Int((m.config.edgeWidth * 100).rounded()))%") { v in m.update { $0.edgeWidth = v } }),
-            ]).appear(3, shown)
-            SettingsGroup(rows: [
-                AnyView(ToggleRow(icon: "waveform", title: "Haptics", on: m.config.haptics) { m.update { $0.haptics.toggle() } }),
-                AnyView(ToggleRow(icon: "power.circle", title: "Open at login", on: m.login) { m.toggleLogin() }),
-            ]).appear(4, shown)
+        VStack(alignment: .leading, spacing: 0) {
+            header.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10).appear(0, shown)
+            if let issue {
+                IssueBanner(issue: issue)
+                    .padding(.horizontal, 12).padding(.bottom, 10)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            SectionDivider()
+            PanelSection("Brightness & Volume") { LevelsSection() }.appear(1, shown)
+            SectionDivider()
+            PanelSection("Double-tap a corner") { CornersSection() }.appear(2, shown)
+                .opacity(m.enabled ? 1 : 0.5)
+            SectionDivider()
+            PanelSection("Slide one finger along an edge") { EdgesSection() }.appear(3, shown)
+                .opacity(m.enabled ? 1 : 0.5)
+            SectionDivider()
+            PanelSection("Options") { OptionsSection() }.appear(4, shown)
+            SectionDivider()
+            VStack(spacing: 0) {
+                MenuRow(title: "Edit Config File…") { AppDelegate.editConfig() }
+                MenuRow(title: "Quit Trackpad Corners") { NSApp.terminate(nil) }
+            }
+            .padding(5)
+            .appear(5, shown)
         }
-        .padding(14)
-        .frame(width: TrackpadView.size.width + 28)
+        .frame(width: Self.width)
         .background(background)
-        .clipShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
-            .strokeBorder(LinearGradient(colors: [.white.opacity(0.2), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom)))
-        .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
-        .scaleEffect(shown ? 1 : 0.94, anchor: .top)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+        .shadow(color: .black.opacity(0.3), radius: 20, y: 10)
+        .scaleEffect(shown ? 1 : 0.97, anchor: .top)
         .opacity(shown ? 1 : 0)
-        .blur(radius: shown ? 0 : 3)
         .padding(Self.shadowPad)
-        .environment(\.colorScheme, .dark)
+        .animation(Theme.spring, value: issue)
+        .animation(Theme.spring, value: m.enabled)
     }
 
     var shown: Bool { solidBackground || m.panelShown }
 
     @ViewBuilder var background: some View {
-        if solidBackground {
-            Color(red: 0.085, green: 0.085, blue: 0.095)
-        } else {
-            ZStack {
-                VisualEffect()
-                Color.black.opacity(0.42)
-            }
-        }
+        if solidBackground { Color(nsColor: .windowBackgroundColor) } else { VisualEffect() }
     }
 
     var header: some View {
-        HStack(spacing: 10) {
-            AppGlyph(flash: m.flashCount)
+        HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Trackpad Corners").font(.system(size: 13, weight: .semibold))
-                StatusLine()
+                Text(m.enabled ? (m.trackpads > 1 ? "On · \(m.trackpads) trackpads" : "On") : "Paused")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.opacity)
             }
             Spacer()
-            Switch(on: m.enabled) { m.setEnabled(!m.enabled) }
-                .help(m.enabled ? "Pause gestures" : "Resume gestures")
-            IconButton("ellipsis") {
-                PopupMenu.show([
-                    PopItem(title: "Edit config file…", symbol: "doc.text") { AppDelegate.editConfig() },
-                    PopItem(title: "Reload config file", symbol: "arrow.clockwise") { AppDelegate.reloadConfig() },
-                    PopItem(title: "Restart touch listener", symbol: "hand.tap") { AppDelegate.restartTouches() },
-                    PopItem(title: "Accessibility settings…", symbol: "lock.shield") { Model.openAccessibilitySettings() },
-                    .separator,
-                    PopItem(title: m.trackpads == 1 ? "Listening on 1 trackpad" : "Listening on \(m.trackpads) trackpads"),
-                    .separator,
-                    PopItem(title: "Quit Trackpad Corners", symbol: "power") { NSApp.terminate(nil) },
-                ])
-            }
+            Toggle("Gestures", isOn: Binding(get: { m.enabled }, set: { m.setEnabled($0) }))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .help(m.enabled ? "Turn gestures off" : "Turn gestures on")
         }
     }
 }
 
-/// Rounded group of rows with hairline separators, like a modern settings list.
-struct SettingsGroup: View {
-    let rows: [AnyView]
+struct PanelSection<Content: View>: View {
+    let title: String
+    let content: Content
+    init(_ title: String, @ViewBuilder content: () -> Content) { self.title = title; self.content = content() }
     var body: some View {
-        VStack(spacing: 0) {
-            ForEach(rows.indices, id: \.self) { i in
-                rows[i]
-                if i < rows.count - 1 {
-                    Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1).padding(.leading, 38)
+        VStack(alignment: .leading, spacing: 9) {
+            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            content
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct SectionDivider: View {
+    var body: some View { Divider().padding(.horizontal, 16) }
+}
+
+/// Shown only when something needs fixing, with the one button that fixes it.
+struct IssueBanner: View {
+    @EnvironmentObject var m: Model
+    let issue: PanelView.Issue
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .font(.system(size: 13))
+                .symbolEffect(.pulse, options: .repeating)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(issue == .noAccess ? "Accessibility access is off" : "No trackpad found")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(issue == .noAccess
+                     ? "Needed for media keys, lock and shortcuts. Turn on Trackpad Corners in the list."
+                     : "Connect a trackpad. Gestures start automatically.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(issue == .noAccess ? "Open Accessibility Settings" : "Check Again") {
+                    if issue == .noAccess { Model.openAccessibilitySettings() } else { AppDelegate.restartTouches() }
                 }
+                .controlSize(.small)
+                .padding(.top, 4)
             }
+            Spacer(minLength: 0)
         }
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.045)))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.06)))
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.orange.opacity(0.12)))
     }
 }
 
-/// Tiny trackpad mark; a dot hops into a corner whenever a corner fires.
-struct AppGlyph: View {
-    let flash: Int
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom))
-            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.9), lineWidth: 1.4)
-                .frame(width: 17, height: 12)
-            Circle().fill(Color.white).frame(width: 3.5, height: 3.5)
-                .offset(x: flash % 2 == 0 ? -4.5 : 4.5, y: flash % 4 < 2 ? -2.5 : 2.5)
-                .animation(.spring(response: 0.35, dampingFraction: 0.55), value: flash)
-        }
-        .frame(width: 30, height: 30)
-        .scaleEffect(1)
-        .phaseAnimator([1.0, 1.12, 1.0], trigger: flash) { v, s in v.scaleEffect(s) } animation: { _ in Theme.snappy }
-    }
-}
+// MARK: Levels
 
-struct StatusLine: View {
+struct LevelsSection: View {
     @EnvironmentObject var m: Model
     var body: some View {
-        let warn = m.trackpads == 0 || !m.accessibility
-        let text = m.trackpads == 0 ? "No trackpad found" : !m.accessibility ? "Allow Accessibility" : !m.enabled ? "Paused" : "Ready"
-        Button { if !m.accessibility { Model.openAccessibilitySettings() } } label: {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(warn ? Theme.warn : Color.white.opacity(m.enabled ? 0.85 : 0.3))
-                    .frame(width: 5, height: 5)
-                    .phaseAnimator(warn ? [1.0, 0.3] : [1.0]) { v, p in v.opacity(p) } animation: { _ in .easeInOut(duration: 0.8) }
-                Text(text)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(warn ? Theme.warn : Color.secondary)
-                    .contentTransition(.opacity)
-                if warn && m.trackpads > 0 {
-                    Image(systemName: "arrow.up.right").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.warn)
-                }
+        VStack(spacing: 8) {
+            LevelRow(icon: m.brightness < 0.4 ? "sun.min.fill" : "sun.max.fill", label: "Brightness",
+                     value: m.brightness, available: m.hasBrightness) { v, editing in
+                if let v { Brightness.set(Float(v), hud: false) }
+                if !editing { Brightness.slideLevel = nil }
             }
-            .animation(Theme.snappy, value: text)
-            .contentShape(Rectangle())
+            LevelRow(icon: Audio.symbol(Float(m.volume), muted: m.muted), label: "Volume",
+                     value: m.muted ? 0 : m.volume, available: m.hasVolume) { v, editing in
+                if let v { Audio.apply(Float32(v), hud: false) }
+                if !editing { Audio.end() }
+            }
         }
-        .buttonStyle(Squish())
-        .disabled(!warn)
     }
 }
 
-struct IconButton: View {
-    let name: String
-    let action: () -> Void
-    @State private var taps = 0
-    init(_ name: String, action: @escaping () -> Void) { self.name = name; self.action = action }
+/// Icon, native slider, percentage. Clicks the trackpad at every 10%.
+struct LevelRow: View {
+    let icon: String
+    let label: String
+    let value: Double
+    var available = true
+    let onChange: (Double?, Bool) -> Void
+
     var body: some View {
-        Button { taps += 1; action() } label: {
-            Image(systemName: name)
-                .font(.system(size: 11, weight: .bold))
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.secondary)
-                .symbolEffect(.bounce, value: taps)
-                .frame(width: 28, height: 28)
-                .background(Circle().fill(Color.white.opacity(0.07)))
-                .contentShape(Circle())
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 18)
+            Slider(value: Binding(get: { value }, set: { new in
+                Haptic.detents(from: value, to: new)
+                onChange(new, true)
+            }), in: 0...1, onEditingChanged: { editing in if !editing { onChange(nil, false) } })
+            .controlSize(.small)
+            .disabled(!available)
+            .accessibilityLabel(label)
+            Text(available ? "\(Int((value * 100).rounded()))%" : "–")
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 34, alignment: .trailing)
+                .contentTransition(.numericText(value: value))
+                .animation(Theme.snappy, value: Int(value * 100))
         }
-        .buttonStyle(Squish(scale: 0.86))
+        .help(available ? label : "\(label) can't be changed on this Mac")
     }
 }
 
-/// Monochrome switch: the knob stretches while pressed, then springs across.
-struct Switch: View {
-    let on: Bool
-    let action: () -> Void
+// MARK: Corners (like System Settings › Hot Corners)
+
+struct CornersSection: View {
     var body: some View {
-        Button(action: action) { EmptyView() }
-            .buttonStyle(SwitchStyle(on: on))
-    }
-}
-
-private struct SwitchStyle: ButtonStyle {
-    let on: Bool
-    func makeBody(configuration: Configuration) -> some View {
-        let pressed = configuration.isPressed
-        ZStack(alignment: on ? .trailing : .leading) {
-            Capsule().fill(on ? Color.white : Color.white.opacity(0.14))
-            Capsule()
-                .fill(on ? Color.black.opacity(0.85) : Color.white.opacity(0.9))
-                .frame(width: pressed ? 19 : 14, height: 14)
-                .padding(2)
-                .shadow(color: .black.opacity(on ? 0 : 0.3), radius: 1.5, y: 0.5)
+        VStack(spacing: 6) {
+            HStack(spacing: 8) { CornerPicker(corner: .topLeft); CornerPicker(corner: .topRight) }
+            TrackpadDiagram().frame(maxWidth: .infinity)
+            HStack(spacing: 8) { CornerPicker(corner: .bottomLeft); CornerPicker(corner: .bottomRight) }
         }
-        .frame(width: 32, height: 18)
-        .animation(.spring(response: 0.28, dampingFraction: 0.68), value: on)
-        .animation(Theme.snappy, value: pressed)
-        .contentShape(Capsule())
-    }
-}
-
-// MARK: Live trackpad
-
-/// The hero: a to-scale trackpad. Corners are buttons, edges are draggable level strips,
-/// and your fingers show up live while the panel is open.
-struct TrackpadView: View {
-    @EnvironmentObject var m: Model
-    static let size = CGSize(width: 312, height: 196)
-    @State private var hoverCorner: Corner?
-    @State private var activeEdge: Edge?
-
-    var body: some View {
-        let W = Self.size.width, H = Self.size.height
-        let ew = max(16, W * m.config.edgeWidth)
-        ZStack {
-            // Surface
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(LinearGradient(colors: [.white.opacity(0.09), .white.opacity(0.035)], startPoint: .top, endPoint: .bottom))
-                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(LinearGradient(colors: [.white.opacity(0.18), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom)))
-                .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
-
-            // Corner zone revealed on hover
-            if let c = hoverCorner {
-                let zw = W * m.config.cornerSize, zh = H * min(0.45, m.config.cornerSize * 1.5)
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.white.opacity(0.06))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
-                    .frame(width: zw, height: zh)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: c.alignment)
-                    .padding(4)
-                    .transition(.opacity)
-            }
-
-            // Edge strips
-            HStack(spacing: 0) {
-                EdgeStrip(edge: .left, width: ew, active: $activeEdge)
-                Spacer(minLength: 0)
-                EdgeStrip(edge: .right, width: ew, active: $activeEdge)
-            }
-            .padding(6)
-
-            Readout(edge: activeEdge)
-
-            // Corner buttons
-            ForEach(Corner.allCases, id: \.self) { c in
-                CornerChip(corner: c, hover: Binding(get: { hoverCorner == c },
-                                                    set: { h in withAnimation(Theme.snappy) { hoverCorner = h ? c : (hoverCorner == c ? nil : hoverCorner) } }))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: c.alignment)
-                    .padding(.horizontal, ew + 14)
-                    .padding(.vertical, 12)
-            }
-
-            MediaBar()
-                .frame(maxHeight: .infinity, alignment: .bottom)
-                .padding(.bottom, 12)
-
-            // Live fingers
-            ForEach(m.touches, id: \.id) { t in
-                let d = CGFloat(18 + min(1.5, Double(t.size)) * 8)
-                Circle()
-                    .fill(RadialGradient(colors: [.white, .white.opacity(0.75)], center: .center, startRadius: 0, endRadius: d / 2))
-                    .frame(width: d, height: d)
-                    .shadow(color: .white.opacity(0.6), radius: 10)
-                    .position(x: CGFloat(t.x) * W, y: (1 - CGFloat(t.y)) * H)
-                    .transition(.scale(scale: 0.2).combined(with: .opacity))
-                    .allowsHitTesting(false)
-            }
-        }
-        .frame(width: W, height: H)
-        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: m.touches.map(\.id))
-        .opacity(m.enabled ? 1 : 0.4)
-        .animation(Theme.spring, value: m.enabled)
     }
 }
 
 extension Corner {
-    var alignment: Alignment {
-        switch self {
-        case .topLeft: .topLeading
-        case .topRight: .topTrailing
-        case .bottomLeft: .bottomLeading
-        case .bottomRight: .bottomTrailing
-        }
-    }
-    var trailing: Bool { self == .topRight || self == .bottomRight }
     var title: String {
         switch self {
         case .topLeft: "Top left"
@@ -512,360 +421,227 @@ extension Corner {
         case .bottomRight: "Bottom right"
         }
     }
-}
-
-/// Big number in the middle of the pad: whichever level you touched last.
-struct Readout: View {
-    @EnvironmentObject var m: Model
-    let edge: Edge?
-    var body: some View {
-        let vol = m.focus == .volume
-        let level = vol ? (m.muted ? 0 : m.volume) : m.brightness
-        let label = vol ? (m.muted ? "Muted" : "Volume") : "Brightness"
-        let icon = vol ? Audio.symbol(Float(m.volume), muted: m.muted) : (m.brightness < 0.4 ? "sun.min.fill" : "sun.max.fill")
-        VStack(spacing: 1) {
-            Text("\(Int((level * 100).rounded()))")
-                .font(.system(size: 42, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .contentTransition(.numericText(value: level))
-                .animation(Theme.snappy, value: Int(level * 100))
-            HStack(spacing: 4) {
-                Image(systemName: icon).contentTransition(.symbolEffect(.replace))
-                Text(label).contentTransition(.opacity)
-            }
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .animation(Theme.snappy, value: label)
-        }
-        .offset(y: -10)
-        .scaleEffect(edge != nil ? 1.06 : 1)
-        .animation(Theme.spring, value: edge != nil)
-        .allowsHitTesting(false)
-    }
-}
-
-/// A vertical level strip sized like the real edge zone. Drag to set the level.
-struct EdgeStrip: View {
-    @EnvironmentObject var m: Model
-    let edge: Edge
-    let width: CGFloat
-    @Binding var active: Edge?
-    @State private var hover = false
-    @State private var lastLevel = 0.0
-
-    var fn: String { edge == .left ? m.config.leftEdge : m.config.rightEdge }
-    var level: Double {
-        switch fn {
-        case "volume": m.muted ? 0 : m.volume
-        case "brightness": m.brightness
-        default: 0
-        }
-    }
-    var icon: String {
-        switch fn {
-        case "volume": Audio.symbol(Float(m.volume), muted: m.muted)
-        case "brightness": m.brightness < 0.4 ? "sun.min.fill" : "sun.max.fill"
-        default: "circle.dashed"
-        }
-    }
-
-    var body: some View {
-        let dragging = active == edge
-        let off = fn == "none"
-        GeometryReader { g in
-            ZStack(alignment: .bottom) {
-                Capsule().fill(Color.white.opacity(off ? 0 : (hover || dragging ? 0.1 : 0.06)))
-                if off {
-                    Capsule().strokeBorder(Color.white.opacity(0.15), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                } else {
-                    Capsule()
-                        .fill(Theme.fill)
-                        .frame(height: max(width, g.size.height * level))
-                        .opacity(level <= 0 ? 0.25 : 1)
-                        .shadow(color: .white.opacity(dragging ? 0.35 : 0), radius: 8)
-                        .animation(dragging ? .interactiveSpring(response: 0.12, dampingFraction: 0.9) : Theme.spring, value: level)
-                }
-                Image(systemName: icon)
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(off ? Color.white.opacity(0.3) : Color.black.opacity(0.65))
-                    .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: level >= 1 || level <= 0)
-                    .padding(.bottom, (width - 10) / 2)
-            }
-            .contentShape(Rectangle())
-            .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { v in
-                    guard !off else { return }
-                    if active != edge { withAnimation(Theme.snappy) { active = edge }; lastLevel = level }
-                    let new = min(1, max(0, 1 - Double(v.location.y / g.size.height)))
-                    Haptic.detents(from: lastLevel, to: new)
-                    lastLevel = new
-                    set(new, done: false)
-                }
-                .onEnded { _ in
-                    guard !off else { return }
-                    withAnimation(Theme.spring) { active = nil }
-                    set(level, done: true)
-                })
-        }
-        .frame(width: width)
-        .scaleEffect(x: dragging ? 1.25 : (hover ? 1.08 : 1), y: 1, anchor: edge == .left ? .leading : .trailing)
-        .animation(Theme.snappy, value: hover)
-        .animation(Theme.snappy, value: dragging)
-        .help(off ? "This edge is off" : "Drag to change \(fn)")
-    }
-
-    func set(_ v: Double, done: Bool) {
-        switch fn {
-        case "volume": if done { Audio.end() } else { Audio.apply(Float32(v), hud: false) }
-        case "brightness": if done { Brightness.slideLevel = nil } else { Brightness.set(Float(v), hud: false) }
-        default: break
+    var alignment: Alignment {
+        switch self {
+        case .topLeft: .topLeading
+        case .topRight: .topTrailing
+        case .bottomLeft: .bottomLeading
+        case .bottomRight: .bottomTrailing
         }
     }
 }
 
-/// Round corner button showing the action's icon; widens on hover to name it.
-struct CornerChip: View {
+struct CornerPicker: View {
     @EnvironmentObject var m: Model
     let corner: Corner
-    @Binding var hover: Bool
-    @State private var pulse = 0
-    @State private var taps = 0
-
     var body: some View {
         let current = m.config.corners[corner.rawValue] ?? "none"
-        let info = Catalog.info(current, in: Catalog.corner)
-        let flashing = m.flash == corner
-        let none = current == "none"
-        Button { taps += 1; menu(current, info) } label: {
-            HStack(spacing: 6) {
-                if corner.trailing, hover { name(info) }
-                Image(systemName: info.symbol)
-                    .font(.system(size: 11, weight: .semibold))
-                    .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: pulse)
-                    .symbolEffect(.bounce, value: taps)
-                if !corner.trailing, hover { name(info) }
-            }
-            .foregroundStyle(flashing ? Color.black : Color.white.opacity(none ? 0.35 : 0.92))
-            .padding(.horizontal, hover ? 10 : 0)
-            .frame(minWidth: 30, minHeight: 30)
-            .background(Capsule().fill(flashing ? Color.white : Color.white.opacity(hover ? 0.16 : 0.08)))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(none ? 0.12 : 0), style: StrokeStyle(lineWidth: 1, dash: [2.5, 2.5])))
-            // Ripple when the real corner is double-tapped.
-            .overlay(
-                Capsule().strokeBorder(Color.white, lineWidth: 1.5)
-                    .phaseAnimator([false, true], trigger: pulse) { v, p in
-                        v.scaleEffect(p ? 1.9 : 1).opacity(p || pulse == 0 ? 0 : 0.9)
-                    } animation: { p in p ? .easeOut(duration: 0.6) : nil }
-                    .allowsHitTesting(false)
-            )
-            .scaleEffect(flashing ? 1.12 : 1)
-            .animation(Theme.snappy, value: flashing)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(Squish(scale: 0.88))
-        .onHover { hover = $0 }
-        .onChange(of: m.flashCount) { _, _ in if m.flash == corner { pulse += 1 } }
-        .help("\(corner.title): \(info.name)")
-    }
-
-    func name(_ info: ActionInfo) -> some View {
-        Text(info.name)
-            .font(.system(size: 11, weight: .semibold))
-            .lineLimit(1)
-            .fixedSize()
-            .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: corner.trailing ? .trailing : .leading)))
-    }
-
-    func menu(_ current: String, _ info: ActionInfo) {
         var choices = Catalog.corner
+        let info = Catalog.info(current, in: Catalog.corner)
         if !choices.contains(where: { $0.id == current }) { choices.insert(info, at: 0) }
-        PopupMenu.show([PopItem(title: "\(corner.title) · double-tap")] + [.separator] + choices.map { a in
-            PopItem(title: a.name, symbol: a.symbol, checked: a.id == current) {
-                withAnimation(Theme.snappy) { m.update { $0.corners[corner.rawValue] = a.id } }
+        return Picker(corner.title, selection: Binding(get: { current }, set: { id in
+            m.update { $0.corners[corner.rawValue] = id }
+        })) {
+            ForEach(choices) { a in
+                if a.id == "none" { Divider() }
+                Label(a.name, systemImage: a.symbol).tag(a.id)
             }
-        })
-    }
-}
-
-enum MediaKeyAction {
-    static func run(_ id: String) {
-        if !AXIsProcessTrusted() { Model.openAccessibilitySettings(); return }
-        Actions.run(id)
-    }
-}
-
-struct MediaBar: View {
-    var body: some View {
-        HStack(spacing: 2) {
-            MediaButton("backward.fill") { MediaKeyAction.run("previous") }
-            MediaButton("playpause.fill", big: true) { MediaKeyAction.run("playPause") }
-            MediaButton("forward.fill") { MediaKeyAction.run("next") }
         }
-        .padding(3)
-        .background(Capsule().fill(Color.black.opacity(0.25)))
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.07)))
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .frame(maxWidth: .infinity)
+        .help("\(corner.title) corner: double-tap to run")
     }
 }
 
-struct MediaButton: View {
-    let icon: String
-    var big = false
-    let action: () -> Void
-    @State private var taps = 0
-    @State private var hover = false
-    init(_ icon: String, big: Bool = false, action: @escaping () -> Void) { self.icon = icon; self.big = big; self.action = action }
-    var body: some View {
-        Button { taps += 1; action() } label: {
-            Image(systemName: icon)
-                .font(.system(size: big ? 11 : 9, weight: .bold))
-                .foregroundStyle(Color.white.opacity(hover ? 1 : 0.75))
-                .symbolEffect(.bounce, value: taps)
-                .frame(width: big ? 34 : 28, height: 24)
-                .background(Capsule().fill(Color.white.opacity(hover ? 0.12 : (big ? 0.07 : 0))))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(Squish(scale: 0.84))
-        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
-    }
-}
-
-// MARK: Rows
-
-struct RowLabel: View {
-    let icon: String
-    let title: String
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 18)
-            Text(title).font(.system(size: 12, weight: .medium))
-        }
-    }
-}
-
-struct MenuRow: View {
+/// A small trackpad: corner marks light up when that corner fires; the shaded strips are the edge zones.
+struct TrackpadDiagram: View {
     @EnvironmentObject var m: Model
-    let icon: String
-    let title: String
-    let edge: WritableKeyPath<Config, String>
-    @State private var hover = false
-    @State private var taps = 0
+    static let size = CGSize(width: 150, height: 94)
 
     var body: some View {
-        let info = Catalog.info(m.config[keyPath: edge], in: Catalog.edge)
-        Button {
-            taps += 1
-            PopupMenu.show(Catalog.edge.map { a in
-                PopItem(title: a.name, symbol: a.symbol, checked: a.id == info.id) {
-                    withAnimation(Theme.snappy) { m.update { $0[keyPath: edge] = a.id } }
-                }
-            })
-        } label: {
-            HStack {
-                RowLabel(icon: icon, title: title)
-                Spacer()
-                HStack(spacing: 5) {
-                    Image(systemName: info.symbol).font(.system(size: 10, weight: .semibold))
-                        .contentTransition(.symbolEffect(.replace))
-                        .symbolEffect(.bounce, value: taps)
-                    Text(info.name).font(.system(size: 12, weight: .medium)).contentTransition(.opacity)
-                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .bold)).opacity(0.6)
-                }
-                .foregroundStyle(hover ? Color.primary : Color.secondary)
+        let W = Self.size.width
+        let ew = max(10, W * m.config.edgeWidth)
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.18)))
+            HStack(spacing: 0) {
+                edgeZone(m.config.leftEdge, width: ew)
+                Spacer(minLength: 0)
+                edgeZone(m.config.rightEdge, width: ew)
             }
-            .padding(.horizontal, 10)
-            .frame(height: 34)
-            .background(Color.white.opacity(hover ? 0.04 : 0))
-            .contentShape(Rectangle())
+            .padding(4)
+            ForEach(Corner.allCases, id: \.self) { c in
+                CornerMark(corner: c, lit: m.flash == c)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: c.alignment)
+                    .padding(5)
+            }
         }
-        .buttonStyle(Squish(scale: 0.98))
-        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
-        .animation(Theme.snappy, value: info.id)
+        .frame(width: Self.size.width, height: Self.size.height)
+        .animation(Theme.snappy, value: m.config.edgeWidth)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder func edgeZone(_ fn: String, width: CGFloat) -> some View {
+        let info = Catalog.info(fn, in: Catalog.edge)
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(Color.primary.opacity(fn == "none" ? 0 : 0.08))
+            .overlay(Image(systemName: info.symbol)
+                .font(.system(size: 8, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .opacity(fn == "none" ? 0 : 1)
+                .contentTransition(.symbolEffect(.replace)))
+            .frame(width: width)
     }
 }
 
-struct ToggleRow: View {
-    let icon: String
-    let title: String
-    let on: Bool
-    let action: () -> Void
+struct CornerMark: View {
+    let corner: Corner
+    let lit: Bool
     var body: some View {
+        CornerBracket(corner: corner)
+            .stroke(lit ? Color.accentColor : Color.primary.opacity(0.45), style: StrokeStyle(lineWidth: lit ? 2.5 : 1.5, lineCap: .round))
+            .frame(width: 16, height: 16)
+            .background(
+                Circle().fill(Color.accentColor.opacity(lit ? 0.35 : 0))
+                    .frame(width: 30, height: 30)
+                    .blur(radius: 6)
+                    .offset(x: corner == .topLeft || corner == .bottomLeft ? -2 : 2,
+                            y: corner == .topLeft || corner == .topRight ? -2 : 2)
+            )
+            .scaleEffect(lit ? 1.25 : 1, anchor: corner.unitPoint)
+            .animation(.spring(response: 0.25, dampingFraction: 0.55), value: lit)
+    }
+}
+
+extension Corner {
+    var unitPoint: UnitPoint {
+        switch self {
+        case .topLeft: .topLeading
+        case .topRight: .topTrailing
+        case .bottomLeft: .bottomLeading
+        case .bottomRight: .bottomTrailing
+        }
+    }
+}
+
+/// An L-shaped mark drawn into the given corner of its frame.
+struct CornerBracket: Shape {
+    let corner: Corner
+    func path(in r: CGRect) -> Path {
+        let rad: CGFloat = 5
+        var p = Path()
+        let left = corner == .topLeft || corner == .bottomLeft
+        let top = corner == .topLeft || corner == .topRight
+        let x = left ? r.minX : r.maxX, y = top ? r.minY : r.maxY
+        let dx: CGFloat = left ? 1 : -1, dy: CGFloat = top ? 1 : -1
+        p.move(to: CGPoint(x: x, y: y + dy * r.height))
+        p.addLine(to: CGPoint(x: x, y: y + dy * rad))
+        p.addQuadCurve(to: CGPoint(x: x + dx * rad, y: y), control: CGPoint(x: x, y: y))
+        p.addLine(to: CGPoint(x: x + dx * r.width, y: y))
+        return p
+    }
+}
+
+// MARK: Edges and options
+
+struct EdgesSection: View {
+    @EnvironmentObject var m: Model
+    var body: some View {
+        VStack(spacing: 6) {
+            edgeRow("Left edge", \.leftEdge)
+            edgeRow("Right edge", \.rightEdge)
+        }
+    }
+
+    func edgeRow(_ title: String, _ key: WritableKeyPath<Config, String>) -> some View {
         HStack {
-            RowLabel(icon: icon, title: title)
+            Text(title).font(.system(size: 13))
             Spacer()
-            Switch(on: on, action: action)
+            Picker(title, selection: Binding(get: { m.config[keyPath: key] }, set: { v in m.update { $0[keyPath: key] = v } })) {
+                ForEach(Catalog.edge) { a in
+                    if a.id == "none" { Divider() }
+                    Label(a.name, systemImage: a.symbol).tag(a.id)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize()
         }
-        .padding(.horizontal, 10)
-        .frame(height: 34)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: action)
     }
 }
 
-/// Label, thin track with a knob that swells while held, value. Snaps to steps with a haptic tick.
-struct SliderRow: View {
-    let icon: String
-    let title: String
-    let value: Double
-    let range: ClosedRange<Double>
-    let step: Double
-    let label: String
-    let onChange: (Double) -> Void
-    @State private var dragging = false
-    @State private var hover = false
-
+struct OptionsSection: View {
+    @EnvironmentObject var m: Model
     var body: some View {
-        HStack(spacing: 12) {
-            RowLabel(icon: icon, title: title).frame(width: 104, alignment: .leading)
-            GeometryReader { g in
-                let frac = (value - range.lowerBound) / (range.upperBound - range.lowerBound)
-                let knob: CGFloat = dragging ? 18 : (hover ? 15 : 13)
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.12)).frame(height: dragging ? 6 : 4)
-                    Capsule().fill(Color.white.opacity(0.9)).frame(width: max(0, g.size.width * frac), height: dragging ? 6 : 4)
-                    Circle().fill(Color.white)
-                        .frame(width: knob, height: knob)
-                        .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
-                        .offset(x: (g.size.width - knob) * frac)
-                }
-                .frame(maxHeight: .infinity)
-                .animation(dragging ? .interactiveSpring(response: 0.15, dampingFraction: 0.8) : Theme.spring, value: frac)
-                .animation(Theme.snappy, value: dragging)
-                .animation(Theme.snappy, value: hover)
-                .contentShape(Rectangle())
-                .onHover { hover = $0 }
-                .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { v in
-                        if !dragging { dragging = true }
-                        let f = min(1, max(0, Double(v.location.x / g.size.width)))
-                        let raw = range.lowerBound + f * (range.upperBound - range.lowerBound)
-                        let snapped = ((raw / step).rounded() * step * 1000).rounded() / 1000
-                        if abs(snapped - value) > step / 2 { Haptic.tick(); onChange(snapped) }
-                    }
-                    .onEnded { _ in dragging = false })
-            }
-            Text(label)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(dragging ? Color.primary : Color.secondary)
-                .contentTransition(.numericText(value: value))
-                .animation(Theme.snappy, value: value)
+        VStack(spacing: 8) {
+            sliderRow("Slide speed", value: m.config.sensitivity, range: 0.5...3, step: 0.25,
+                      text: String(format: "%.2g×", m.config.sensitivity)) { v in m.update { $0.sensitivity = v } }
+            sliderRow("Edge width", value: m.config.edgeWidth, range: 0.06...0.22, step: 0.01,
+                      text: "\(Int((m.config.edgeWidth * 100).rounded()))%") { v in m.update { $0.edgeWidth = v } }
+            toggleRow("Haptic feedback", on: m.config.haptics) { v in m.update { $0.haptics = v } }
+            toggleRow("Open at login", on: m.login) { _ in m.toggleLogin() }
+        }
+    }
+
+    func sliderRow(_ title: String, value: Double, range: ClosedRange<Double>, step: Double, text: String,
+                   set: @escaping (Double) -> Void) -> some View {
+        HStack(spacing: 10) {
+            Text(title).font(.system(size: 13))
+            Spacer()
+            Slider(value: Binding(get: { value }, set: { raw in
+                let v = ((raw / step).rounded() * step * 1000).rounded() / 1000
+                if v != value { Haptic.tick(); set(v) }
+            }), in: range)
+            .controlSize(.small)
+            .frame(width: 120)
+            .accessibilityLabel(title)
+            Text(text)
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(.secondary)
                 .frame(width: 34, alignment: .trailing)
         }
-        .padding(.horizontal, 10)
-        .frame(height: 38)
+    }
+
+    func toggleRow(_ title: String, on: Bool, set: @escaping (Bool) -> Void) -> some View {
+        HStack {
+            Text(title).font(.system(size: 13))
+            Spacer()
+            Toggle(title, isOn: Binding(get: { on }, set: set))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        }
+    }
+}
+
+/// Plain text row that highlights on hover, like a menu item.
+struct MenuRow: View {
+    let title: String
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13))
+                .foregroundStyle(hover ? Color.white : Color.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 11)
+                .frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(hover ? Color.accentColor : Color.clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
     }
 }
 
 struct VisualEffect: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let v = NSVisualEffectView()
-        v.material = .hudWindow
+        v.material = .popover
         v.blendingMode = .behindWindow
         v.state = .active
         return v
@@ -913,7 +689,6 @@ final class PanelController {
         panel.setFrame(NSRect(x: x, y: b.minY - size.height + pad - 6, width: size.width, height: size.height), display: true)
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
-        Shared.panelOpen = true
         DispatchQueue.main.async { withAnimation(Theme.spring) { Model.shared.panelShown = true } }
 
         monitors.forEach { NSEvent.removeMonitor($0) }
@@ -932,8 +707,6 @@ final class PanelController {
         monitors.forEach { NSEvent.removeMonitor($0) }
         monitors = []
         timer?.invalidate(); timer = nil
-        Shared.panelOpen = false
-        Model.shared.touches = []
         withAnimation(.easeIn(duration: 0.14)) {
             Model.shared.panelShown = false
             Model.shared.editingCorners = false

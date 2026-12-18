@@ -9,7 +9,7 @@ A tiny macOS menu bar app that turns your trackpad's corners and edges into shor
 
 <p align="center"><img src="docs/panel.png" width="360"> <img src="docs/hud.png" width="276"></p>
 
-Click the menu bar icon for the panel. The trackpad in it is drawn to scale: click a corner to change its action, drag an edge to set the level, and your fingers show up live while it's open.
+Click the menu bar icon for the panel: brightness and volume sliders, a menu for each corner (laid out like System Settings › Hot Corners), a menu for each edge, and options.
 
 ## Install
 

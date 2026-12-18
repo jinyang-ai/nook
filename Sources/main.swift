@@ -101,20 +101,32 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-hud"), i + 1 < Command
 }
 
 if let i = CommandLine.arguments.firstIndex(of: "--render-panel"), i + 1 < CommandLine.arguments.count {
-    // Draw the panel to a PNG (add --corners for the corner editor).
-    _ = NSApplication.shared
+    // Draw the real panel (native controls included) in an on-screen window and save it as a PNG.
+    // Add --light for light mode, --issue to show the Accessibility banner.
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
     let m = Model.shared
     m.refresh()
     m.trackpads = 1
-    m.accessibility = true
-    m.editingCorners = CommandLine.arguments.contains("--corners")
-    let rep = MainActor.assumeIsolated { () -> NSBitmapImageRep in
-        let r = ImageRenderer(content: PanelView(solidBackground: true).environmentObject(m))
-        r.scale = 2
-        return NSBitmapImageRep(cgImage: r.cgImage!)
+    m.accessibility = !CommandLine.arguments.contains("--issue")
+    m.panelShown = true
+    let host = NSHostingView(rootView: PanelView(solidBackground: true).environmentObject(m))
+    host.frame.size = host.fittingSize
+    let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: 40, y: 40), size: host.frame.size),
+                     styleMask: .borderless, backing: .buffered, defer: false)
+    w.appearance = NSAppearance(named: CommandLine.arguments.contains("--light") ? .aqua : .darkAqua)
+    w.isOpaque = false
+    w.backgroundColor = .clear
+    w.contentView = host
+    w.orderFrontRegardless()
+    let out = CommandLine.arguments[i + 1]
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+        let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))
+        exit(0)
     }
-    try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
-    exit(0)
+    app.run()
 }
 
 if CommandLine.arguments.contains("--selftest") {

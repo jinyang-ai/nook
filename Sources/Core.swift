@@ -314,25 +314,6 @@ final class Engine {
 
 // MARK: - Touch listener
 
-/// Forwards touches to the panel's live trackpad view, coalesced to one main-thread update at a time.
-enum LiveTouches {
-    private static let lock = NSLock()
-    private static var latest: [Touch] = []
-    private static var pending = false
-    static func publish(_ t: [Touch]) {
-        lock.lock()
-        latest = t
-        let schedule = !pending
-        pending = true
-        lock.unlock()
-        guard schedule else { return }
-        DispatchQueue.main.async {
-            lock.lock(); let t = latest; pending = false; lock.unlock()
-            Model.shared.touches = t
-        }
-    }
-}
-
 /// Restarts the touch listener when a trackpad is connected or removed (Magic Trackpad, wake, etc.).
 enum DeviceWatcher {
     private static var port: IONotificationPortRef?
@@ -396,7 +377,6 @@ let contactCallback: MTContactCallback = { device, touches, count, _, _ in
         dlog(list.map { String(format: "#%d (%.2f, %.2f)", $0.id, $0.x, $0.y) }.joined(separator: "  "))
     }
     TouchListener.shared.handle(device: device, touches: list)
-    if Shared.panelOpen { LiveTouches.publish(list) }
     return 0
 }
 

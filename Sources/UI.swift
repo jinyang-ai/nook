@@ -308,9 +308,30 @@ struct PanelView: View {
             TextButton("EDIT CONFIG ↗") { AppDelegate.editConfig() }
             TextButton("QUIT") { NSApp.terminate(nil) }
             Spacer()
-            Text(m.trackpads == 1 ? "1 TRACKPAD" : "\(m.trackpads) TRACKPADS")
-                .font(N.mono(9)).tracking(1).foregroundStyle(N.faint)
+            CreditLink()
         }
+    }
+}
+
+/// Quiet maker's mark in the footer; brightens on hover and opens the GitHub profile.
+struct CreditLink: View {
+    @State private var hover = false
+    var body: some View {
+        Button { NSWorkspace.shared.open(URL(string: "https://github.com/jinyang-ai")!) } label: {
+            HStack(spacing: 3) {
+                Text("BUILT BY JINYANG-AI")
+                Image(systemName: "arrow.up.right").font(.system(size: 6.5, weight: .bold))
+                    .opacity(hover ? 1 : 0)
+                    .offset(x: hover ? 0 : -3)
+            }
+            .font(N.mono(8.5)).tracking(1)
+            .foregroundStyle(hover ? Color.white.opacity(0.8) : Color.white.opacity(0.22))
+            .animation(.easeOut(duration: 0.15), value: hover)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help("github.com/jinyang-ai")
     }
 }
 

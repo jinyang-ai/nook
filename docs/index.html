@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nook — More from your trackpad</title>
+<meta name="description" content="Nook is a tiny free Mac menu bar app. Double-tap a trackpad corner to mute, play or lock. Slide an edge for volume and brightness.">
+<meta property="og:title" content="Nook — More from your trackpad">
+<meta property="og:description" content="Double-tap a corner. Slide an edge. A tiny free Mac app.">
+<meta property="og:image" content="https://trynook.abhishekjayaram.xyz/og.png?v=1">
+<meta property="og:url" content="https://trynook.abhishekjayaram.xyz/">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://trynook.abhishekjayaram.xyz/og.png?v=1">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="icon-512.png">
+<style>
+:root {
+  --paper: #f3f2ef;
+  --ink: #111112;
+  --dim: rgba(17, 17, 18, .52);
+  --faint: rgba(17, 17, 18, .14);
+  --red: #de1c21;
+  --night: #0a0a0b;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  --serif: ui-serif, "New York", Georgia, serif;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { -webkit-font-smoothing: antialiased; scroll-behavior: smooth; }
+body {
+  overflow-x: hidden;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  background-image: radial-gradient(circle, rgba(17,17,18,.07) 1px, transparent 1.2px);
+  background-size: 16px 16px;
+}
+a { color: inherit; }
+.mono { font-family: var(--mono); text-transform: uppercase; letter-spacing: .14em; }
+.wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+
+/* nav */
+nav { position: sticky; top: 0; z-index: 10; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      background: color-mix(in srgb, var(--paper) 78%, transparent); border-bottom: 1px solid transparent; transition: border-color .2s; }
+nav.scrolled { border-bottom-color: var(--faint); }
+nav .wrap { display: flex; align-items: center; height: 64px; gap: 12px; }
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; }
+.brand img { width: 30px; height: 30px; }
+.brand span { font-family: var(--serif); font-size: 22px; }
+nav .spacer { flex: 1; }
+.link { font-family: var(--mono); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; text-decoration: none;
+        color: var(--dim); padding: 8px 10px; border-radius: 99px; transition: background .15s, color .15s; }
+.link:hover { background: var(--ink); color: var(--paper); }
+
+.btn { display: inline-flex; align-items: center; gap: 10px; background: var(--ink); color: var(--paper); text-decoration: none;
+       font-family: var(--mono); font-size: 13px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase;
+       height: 52px; padding: 0 26px; border-radius: 99px; transition: transform .15s cubic-bezier(.3,.7,.4,1.4), box-shadow .2s;
+       box-shadow: 0 10px 30px -12px rgba(0,0,0,.45); }
+.btn:hover { transform: translateY(-1px) scale(1.02); box-shadow: 0 16px 36px -14px rgba(0,0,0,.5); }
+.btn:active { transform: scale(.97); }
+.btn svg { width: 16px; height: 16px; }
+.btn.small { height: 36px; padding: 0 16px; font-size: 11px; box-shadow: none; }
+.btn .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--red); }
+
+/* hero */
+.hero { text-align: center; padding: 72px 0 40px; }
+.eyebrow { font-family: var(--mono); font-size: 11px; letter-spacing: .2em; color: var(--dim); display: inline-flex; gap: 8px; align-items: center; }
+.eyebrow i { width: 6px; height: 6px; border-radius: 50%; background: var(--red); display: inline-block; animation: breathe 2.2s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: .3; } }
+h1 { font-family: var(--serif); font-weight: 400; font-size: clamp(48px, 8.4vw, 104px); line-height: .98; letter-spacing: -.02em; margin: 22px 0 22px; }
+h1 em { font-style: normal; position: relative; white-space: nowrap; }
+h1 em::after { content: ""; position: absolute; left: 2%; right: 2%; bottom: -.04em; height: .09em;
+  background: radial-gradient(circle, var(--red) 46%, transparent 52%) 0 50% / .16em .09em repeat-x; }
+.lede { font-size: clamp(17px, 2vw, 20px); line-height: 1.5; color: var(--dim); max-width: 560px; margin: 0 auto 34px; }
+.lede b { color: var(--ink); font-weight: 600; }
+.cta { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.meta { font-family: var(--mono); font-size: 10.5px; letter-spacing: .16em; color: var(--dim); text-transform: uppercase; }
+
+/* demo: a MacBook you can touch */
+.demo { margin: 60px auto 0; max-width: 700px; }
+.mac { position: relative; }
+.screen { position: relative; aspect-ratio: 16 / 10; border-radius: 22px 22px 6px 6px; background: #000; padding: 12px 12px 0;
+          box-shadow: 0 0 0 1.5px #2a2a2d inset, 0 40px 80px -40px rgba(0,0,0,.5); }
+.display { position: relative; height: 100%; border-radius: 12px 12px 0 0; overflow: hidden; background: #101012; transition: filter .08s linear; }
+.wall { position: absolute; inset: 0;
+  background:
+    radial-gradient(70% 70% at 18% 100%, rgba(222,28,33,.55), transparent 70%),
+    radial-gradient(60% 70% at 92% 8%, rgba(255,255,255,.22), transparent 65%),
+    radial-gradient(80% 60% at 60% 60%, rgba(120,120,130,.18), transparent 70%),
+    #121214;
+}
+.wall::after { content: ""; position: absolute; inset: 0;
+  background-image: radial-gradient(circle, rgba(255,255,255,.09) 1px, transparent 1.3px); background-size: 14px 14px; }
+.menubar { position: absolute; top: 0; left: 0; right: 0; height: 26px; display: flex; align-items: center; justify-content: flex-end;
+           gap: 14px; padding: 0 14px; font: 600 11px var(--sans); color: rgba(255,255,255,.9); background: rgba(0,0,0,.18); }
+.menubar .apple { position: absolute; left: 14px; width: 11px; height: 13px; fill: rgba(255,255,255,.9); }
+.menubar svg.nookicon { width: 20px; height: 16px; }
+.notch { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 17%; height: 26px; background: #000;
+         border-radius: 0 0 10px 10px; z-index: 3; }
+.hud { position: absolute; top: 0; left: 50%; width: 27%; min-width: 210px; z-index: 2; background: #000; color: #fff;
+       border-radius: 0 0 18px 18px; transform: translateX(-50%) scaleY(.35) scaleX(.82); transform-origin: top; opacity: 0;
+       transition: transform .32s cubic-bezier(.3,.8,.35,1.25), opacity .18s; padding: 30px 16px 11px;
+       display: flex; align-items: center; gap: 10px; height: 64px; }
+.hud.on { transform: translateX(-50%) scale(1); opacity: 1; }
+.hud .glyph { width: 18px; height: 18px; flex: none; }
+.hud .bar { display: flex; gap: 3.2px; flex: 1; justify-content: center; }
+.hud .bar i { width: 5px; height: 5px; border-radius: 50%; background: rgba(255,255,255,.16); transition: background .1s, box-shadow .1s; }
+.hud .bar i.l { background: #fff; box-shadow: 0 0 4px rgba(255,255,255,.55); }
+.hud .num { font: 600 12px var(--mono); width: 26px; text-align: right; }
+.hud .txt { font: 600 11px var(--mono); letter-spacing: .16em; flex: 1; text-align: center; }
+.flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 4; }
+.flash.go { animation: flash .5s ease-out; }
+@keyframes flash { 0% { opacity: .85; } 100% { opacity: 0; } }
+.lockveil { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; z-index: 4; transition: opacity .35s;
+            display: grid; place-items: center; color: #fff; font: 300 44px var(--sans); }
+.lockveil.on { opacity: .92; }
+.deck { position: relative; height: 16px; margin: 0 -3%; background: linear-gradient(#cfcfd3, #a9a9ae); border-radius: 2px 2px 18px 18px;
+        box-shadow: 0 30px 60px -30px rgba(0,0,0,.55); }
+.deck::before { content: ""; position: absolute; left: 50%; top: 0; width: 14%; height: 6px; transform: translateX(-50%);
+                background: #9c9ca1; border-radius: 0 0 8px 8px; }
+
+.pad-wrap { margin: 26px auto 0; max-width: 400px; }
+.pad { position: relative; aspect-ratio: 1.6; border-radius: 22px; background: #e7e6e2; touch-action: none; cursor: pointer; user-select: none;
+       box-shadow: inset 0 0 0 1px rgba(0,0,0,.06), 0 1px 0 rgba(255,255,255,.8), 0 20px 40px -26px rgba(0,0,0,.4); }
+.pad::before { content: ""; position: absolute; inset: 7px; border-radius: 16px;
+  background-image: radial-gradient(circle, rgba(17,17,18,.28) 1.1px, transparent 1.4px); background-size: 9px 9px;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; padding: 2px; }
+.zone { position: absolute; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.zone.c { width: 24%; height: 25%; }
+.zone.c span { font: 600 9.5px var(--mono); letter-spacing: .14em; color: rgba(17,17,18,.42); padding: 6px 9px; border-radius: 99px;
+               transition: background .15s, color .15s, transform .25s cubic-bezier(.3,.8,.4,1.5); white-space: nowrap; }
+.zone.c.armed span { background: rgba(17,17,18,.1); color: var(--ink); transform: scale(1.06); }
+.zone.c.fire span { background: var(--red); color: #fff; transform: scale(1.1); }
+.zone.tl { left: 0; top: 0; } .zone.tr { right: 0; top: 0; } .zone.bl { left: 0; bottom: 0; } .zone.br { right: 0; bottom: 0; }
+.zone.e { top: 25%; bottom: 25%; width: 10%; }
+.zone.e::before { content: ""; position: absolute; top: 8%; bottom: 8%; left: 50%; width: 0; border-left: 1.5px dotted rgba(17,17,18,.25); }
+.zone.e span { background: #e7e6e2; position: relative; padding: 6px 0; }
+.zone.e.active::before { border-left-color: var(--ink); }
+.zone.e span { writing-mode: vertical-rl; font: 600 9px var(--mono); letter-spacing: .2em; color: rgba(17,17,18,.38); }
+.zone.e.active { background: rgba(17,17,18,.06); border-radius: 12px; }
+.zone.e.active span { color: var(--ink); }
+.zone.l { left: 2%; } .zone.l span { transform: rotate(180deg); } .zone.r { right: 2%; }
+.finger { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; pointer-events: none;
+          background: radial-gradient(circle at 40% 35%, rgba(255,255,255,.9), rgba(220,220,224,.85));
+          box-shadow: 0 6px 16px -6px rgba(0,0,0,.45), inset 0 0 0 1px rgba(0,0,0,.08); opacity: 0; transform: scale(.7);
+          transition: opacity .15s, transform .12s; }
+.finger.on { opacity: 1; transform: scale(1); }
+.finger.press { transform: scale(.86); }
+.ripple { position: absolute; width: 60px; height: 60px; margin: -30px 0 0 -30px; border-radius: 50%; border: 1.5px solid var(--ink);
+          pointer-events: none; animation: ripple .5s ease-out forwards; }
+@keyframes ripple { from { transform: scale(.3); opacity: .5; } to { transform: scale(1.2); opacity: 0; } }
+.hint { text-align: center; margin-top: 18px; font: 600 10.5px var(--mono); letter-spacing: .18em; color: var(--dim); min-height: 1em; transition: opacity .2s; }
+.hint b { color: var(--ink); }
+
+/* sections */
+section.wrap { padding-top: 120px; }
+.kicker { font: 500 11px var(--mono); letter-spacing: .2em; text-transform: uppercase; color: var(--dim); display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.kicker::after { content: ""; flex: 1; height: 1px; background: var(--faint); }
+h2 { font-family: var(--serif); font-weight: 400; font-size: clamp(36px, 5vw, 58px); line-height: 1.02; letter-spacing: -.015em; max-width: 720px; }
+h2 + p { color: var(--dim); font-size: 18px; line-height: 1.55; max-width: 560px; margin-top: 18px; }
+
+.panels { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 54px; align-items: start; }
+.panels figure { position: relative; }
+.panels img { width: 100%; max-width: 340px; display: block; margin: 0 auto; border-radius: 22px;
+              box-shadow: 0 40px 70px -40px rgba(0,0,0,.55), 0 0 0 1px rgba(0,0,0,.06); }
+.panels figure:nth-child(2) { margin-top: 70px; }
+.panels figcaption { text-align: center; margin-top: 16px; font: 500 10.5px var(--mono); letter-spacing: .18em; color: var(--dim); }
+
+.grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--faint); border: 1px solid var(--faint);
+        border-radius: 20px; overflow: hidden; margin-top: 54px; }
+.cell { background: var(--paper); padding: 30px 24px 28px; min-height: 196px; display: flex; flex-direction: column; gap: 16px; transition: background .2s; }
+.cell:hover { background: #ecebe7; }
+.cell svg { width: 44px; height: 44px; }
+.cell h3 { font: 600 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; }
+.cell p { font-size: 14.5px; line-height: 1.5; color: var(--dim); margin-top: -8px; }
+
+.steps { list-style: none; counter-reset: s; display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; margin-top: 54px; }
+.steps li { min-width: 0; counter-increment: s; border-top: 1.5px solid var(--ink); padding-top: 16px; font-size: 15px; line-height: 1.5; color: var(--dim); }
+.steps li::before { content: "0" counter(s); display: block; font: 600 11px var(--mono); letter-spacing: .16em; color: var(--ink); margin-bottom: 12px; }
+.steps b { color: var(--ink); font-weight: 600; }
+.code { margin-top: 12px; display: flex; align-items: center; gap: 8px; background: var(--night); color: #eee; border-radius: 12px;
+        padding: 10px 10px 10px 14px; font: 12px var(--mono); }
+.code code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+.code button { flex: none; font: 600 10px var(--mono); letter-spacing: .14em; background: #fff; color: #000; border: 0; border-radius: 99px;
+               padding: 7px 11px; cursor: pointer; transition: transform .12s; }
+.code button:active { transform: scale(.93); }
+
+.faq { margin-top: 44px; border-top: 1px solid var(--faint); }
+.faq details { border-bottom: 1px solid var(--faint); }
+.faq summary { list-style: none; cursor: pointer; padding: 22px 0; display: flex; justify-content: space-between; align-items: center;
+               font-size: 18px; font-weight: 500; }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after { content: "+"; font: 400 22px var(--mono); color: var(--dim); transition: transform .25s; }
+.faq details[open] summary::after { transform: rotate(45deg); }
+.faq details p { color: var(--dim); font-size: 16px; line-height: 1.6; padding: 0 0 24px; max-width: 720px; }
+
+.final { text-align: center; padding: 140px 0 120px; }
+.final h2 { margin: 0 auto 34px; }
+footer { border-top: 1px solid var(--faint); }
+footer .wrap { display: flex; justify-content: space-between; align-items: center; height: 72px; font: 500 10.5px var(--mono);
+               letter-spacing: .16em; color: var(--dim); text-transform: uppercase; }
+footer a { text-decoration: none; transition: color .15s; }
+footer a:hover { color: var(--ink); }
+
+/* reveal on scroll */
+.rv { opacity: 0; transform: translateY(14px); transition: opacity .7s ease, transform .7s cubic-bezier(.2,.7,.2,1); }
+.rv.in { opacity: 1; transform: none; }
+
+@media (max-width: 860px) {
+  .grid { grid-template-columns: 1fr 1fr; }
+  .steps { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 600px) {
+  nav .link.hide-s { display: none; }
+  .hero { padding-top: 48px; }
+  .panels { grid-template-columns: 1fr; }
+  .panels figure:nth-child(2) { margin-top: 0; }
+  .grid, .steps { grid-template-columns: 1fr; }
+  .cell { min-height: 0; }
+  .hud { min-width: 170px; padding: 28px 12px 10px; height: 58px; }
+  .menubar .time { display: none; }
+  footer .wrap { flex-direction: column; justify-content: center; gap: 10px; height: 110px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rv { opacity: 1; transform: none; transition: none; }
+  .hud { transition: opacity .2s; transform: translateX(-50%); }
+}
+</style>
+</head>
+<body>
+
+<nav id="nav">
+  <div class="wrap">
+    <a class="brand" href="#"><img src="icon-512.png" alt=""><span>Nook</span></a>
+    <div class="spacer"></div>
+    <a class="link hide-s" href="#install">Install</a>
+    <a class="link hide-s" href="https://github.com/jinyang-ai/nook">GitHub ↗</a>
+    <a class="btn small" href="https://github.com/jinyang-ai/nook/releases/latest/download/Nook.zip"><span class="dot"></span>Download</a>
+  </div>
+</nav>
+
+<header class="hero wrap">
+  <div class="eyebrow mono"><i></i>Free for Mac · Open source</div>
+  <h1>More from your <em>trackpad</em></h1>
+  <p class="lede"><b>Double-tap a corner</b> to mute, play or lock. <b>Slide an edge</b> for volume and brightness. Nook turns the parts of your trackpad you never touch into controls.</p>
+  <div class="cta">
+    <a class="btn" href="https://github.com/jinyang-ai/nook/releases/latest/download/Nook.zip">
+      <svg viewBox="0 0 16 16" fill="currentColor"><path d="M11.2 8.5c0-1.6 1.3-2.3 1.3-2.4-.7-1-1.8-1.2-2.2-1.2-.9-.1-1.8.6-2.3.6-.5 0-1.2-.5-2-.5-1 0-2 .6-2.5 1.6-1.1 1.9-.3 4.6.8 6.1.5.7 1.1 1.6 1.9 1.5.8 0 1-.5 2-.5.9 0 1.2.5 2 .5s1.3-.8 1.8-1.5c.6-.8.8-1.6.8-1.7 0 0-1.6-.6-1.6-2.5zM9.7 3.9c.4-.5.7-1.2.6-1.9-.6 0-1.3.4-1.8.9-.4.4-.7 1.1-.6 1.8.7.1 1.4-.3 1.8-.8z"/></svg>
+      Download for Mac
+    </a>
+    <div class="meta">Free · macOS 14 or later · Apple silicon &amp; Intel</div>
+  </div>
+
+  <div class="demo">
+    <div class="mac rv">
+      <div class="screen">
+        <div class="display" id="display">
+          <div class="wall"></div>
+          <div class="menubar">
+            <svg class="apple" viewBox="0 0 16 16"><path d="M11.2 8.5c0-1.6 1.3-2.3 1.3-2.4-.7-1-1.8-1.2-2.2-1.2-.9-.1-1.8.6-2.3.6-.5 0-1.2-.5-2-.5-1 0-2 .6-2.5 1.6-1.1 1.9-.3 4.6.8 6.1.5.7 1.1 1.6 1.9 1.5.8 0 1-.5 2-.5.9 0 1.2.5 2 .5s1.3-.8 1.8-1.5c.6-.8.8-1.6.8-1.7 0 0-1.6-.6-1.6-2.5zM9.7 3.9c.4-.5.7-1.2.6-1.9-.6 0-1.3.4-1.8.9-.4.4-.7 1.1-.6 1.8.7.1 1.4-.3 1.8-.8z"/></svg>
+            <svg class="nookicon" id="menuicon" viewBox="0 0 20 16"></svg>
+            <span class="time" id="clock">Thu 9:41</span>
+          </div>
+          <div class="notch"></div>
+          <div class="hud" id="hud"></div>
+          <div class="flash" id="flash"></div>
+          <div class="lockveil" id="lockveil">9:41</div>
+        </div>
+      </div>
+      <div class="deck"></div>
+    </div>
+
+    <div class="pad-wrap rv">
+      <div class="pad" id="pad">
+        <div class="zone c tl" data-c="tl"><span>↖ MUTE</span></div>
+        <div class="zone c tr" data-c="tr"><span>PLAY ↗</span></div>
+        <div class="zone c bl" data-c="bl"><span>↙ LOCK</span></div>
+        <div class="zone c br" data-c="br"><span>SHOT ↘</span></div>
+        <div class="zone e l" data-e="l"><span>BRIGHTNESS</span></div>
+        <div class="zone e r" data-e="r"><span>VOLUME</span></div>
+        <div class="finger" id="finger"></div>
+      </div>
+      <div class="hint" id="hint">Try it: <b>double-tap a corner</b> or <b>drag an edge</b></div>
+    </div>
+  </div>
+</header>
+
+<section id="panel" class="wrap">
+  <div class="kicker">01 · The panel</div>
+  <h2 class="rv">One click in the menu bar. Everything in view.</h2>
+  <p class="rv">Live dials for brightness and volume. A map of your trackpad: click any corner to change what it does. Light, dark, or follows your Mac.</p>
+  <div class="panels">
+    <figure class="rv"><img src="panel-dark.png" alt="Nook panel in dark mode" loading="lazy"><figcaption>Dark</figcaption></figure>
+    <figure class="rv"><img src="panel-light.png" alt="Nook panel in light mode" loading="lazy"><figcaption>Light</figcaption></figure>
+  </div>
+</section>
+
+<section class="wrap">
+  <div class="kicker">02 · The details</div>
+  <h2 class="rv">Small app. Lots of care.</h2>
+  <div class="grid" id="features"></div>
+</section>
+
+<section id="install" class="wrap">
+  <div class="kicker">03 · Install</div>
+  <h2 class="rv">Up and running in a minute.</h2>
+  <ol class="steps">
+    <li class="rv"><b>Download</b> Nook.zip and open it.</li>
+    <li class="rv"><b>Drag Nook</b> into your Applications folder.</li>
+    <li class="rv"><b>Paste this once</b> in Terminal. Nook isn't from the App Store, so macOS needs the nod.
+      <div class="code"><code id="cmd">xattr -dr com.apple.quarantine /Applications/Nook.app</code><button id="copy">COPY</button></div></li>
+    <li class="rv"><b>Open Nook</b> and allow Accessibility. It walks you through the rest.</li>
+  </ol>
+
+  <div class="faq">
+    <details><summary>Is it really free?</summary><p>Yes. Nook is open source under the MIT license. No account, no trial, no upsell.</p></details>
+    <details><summary>Why the Terminal step?</summary><p>Apps from outside the App Store need Apple's paid notarization to open with a double-click. Nook skips that for now, so the one-line command tells macOS you trust it. You can read every line of the code on GitHub first.</p></details>
+    <details><summary>What does it access?</summary><p>Your trackpad's touches, to spot corner taps and edge slides; they're never stored or sent anywhere. Accessibility lets it press media keys and keep the cursor still while you slide. The only network request is a daily check for a new version on GitHub, and you can turn it off.</p></details>
+    <details><summary>Will it get in the way?</summary><p>No. Taps elsewhere click as normal, a resting wrist is ignored, and nothing fires while you're typing. One click in the menu bar pauses it.</p></details>
+    <details><summary>Which Macs?</summary><p>Any Mac on macOS 14 or later with a Force Touch trackpad, built-in or Magic Trackpad. Apple silicon and Intel.</p></details>
+  </div>
+</section>
+
+<section class="final wrap">
+  <h2 class="rv">Your trackpad has four corners and two edges you've never used.</h2>
+  <a class="btn rv" href="https://github.com/jinyang-ai/nook/releases/latest/download/Nook.zip"><span class="dot"></span>Download Nook</a>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>Nook · MIT · <a href="https://github.com/jinyang-ai/nook">Source ↗</a></span>
+    <a href="https://github.com/jinyang-ai">Built by jinyang-ai ↗</a>
+  </div>
+</footer>
+
+<script>
+// ---------- Dot-matrix glyphs (same language as the app) ----------
+const glyphs = {
+  // 9x9 bitmaps, "#" = dot
+  corner:   ["#####....","#####....","##.......","##.......","##.......",".........",".......##",".......##","....#####"],
+  slide:    ["....#....","...###...","....#....","....#....","..#####..","....#....","....#....","...###...","....#...."],
+  haptic:   ["..#####..",".#.....#.","#..###..#","#.#...#.#","#.#.#.#.#","#.#...#.#","#..###..#",".#.....#.","..#####.."],
+  notch:    ["#########","##.....##","..#####..",".........","..#####..","..#.#.#..","..#####..",".........","........."],
+  wrist:    ["#########","#.......#","#.#...#.#","#..#.#..#","#...#...#","#..#.#..#",".##...##.","..#...#..","...###..."],
+  typing:   [".........","#########","#.#.#.#.#","#########","#.#.#.#.#","#########","#..###..#","#########","........."],
+  menubar:  ["#########","#########",".........","......###","......###","......###",".........",".........","........."],
+  feather:  ["......##.",".....##..","....##...","...###...","..###....",".###.....",".##......","#........","........."],
+};
+function dotSVG(rows, size = 38) {
+  const n = rows.length, p = size / n, r = p * .36;
+  let s = `<svg viewBox="0 0 ${size} ${size}">`;
+  rows.forEach((row, y) => [...row].forEach((ch, x) => {
+    s += `<circle cx="${(x + .5) * p}" cy="${(y + .5) * p}" r="${r}" fill="${ch === "#" ? "#111112" : "rgba(17,17,18,.1)"}"/>`;
+  }));
+  return s + "</svg>";
+}
+const features = [
+  ["corner", "Corner taps", "Double-tap any corner: mute, play, lock, screenshot, or any shortcut you like."],
+  ["slide", "Edge sliders", "One finger up the right edge for volume, the left for brightness. Smooth, not steppy."],
+  ["haptic", "Real haptics", "The trackpad clicks back: light steps as you slide, a firm knock at 0 and 100."],
+  ["notch", "Notch indicator", "A tiny black tab drops from the camera notch with the level, then gets out of the way."],
+  ["wrist", "Wrist rejection", "A palm resting on the trackpad is too big to be a finger, so Nook ignores it."],
+  ["typing", "Typing guard", "Nothing fires for a moment after a key press, so a stray thumb can't change your volume."],
+  ["menubar", "Menu bar only", "No Dock icon, no windows. Opens at login if you want, pauses with one click."],
+  ["feather", "Tiny & native", "Written in Swift. A few megabytes, near-zero CPU when idle, no Electron."],
+];
+document.getElementById("features").innerHTML = features.map(([g, t, d]) =>
+  `<div class="cell rv">${dotSVG(glyphs[g])}<h3>${t}</h3><p>${d}</p></div>`).join("");
+
+// ---------- Menu bar icon: tile with a bitten corner, nook jumps to the corner that fired ----------
+function menuIcon(corner = "tr") {
+  const t = { x: 2, y: 2, w: 16, h: 12 };
+  const k = { tl: [t.x, t.y], tr: [t.x + t.w, t.y], bl: [t.x, t.y + t.h], br: [t.x + t.w, t.y + t.h] }[corner];
+  const sx = k[0] === t.x ? 1 : -1, sy = k[1] === t.y ? 1 : -1;
+  return `<defs><mask id="m"><rect width="20" height="16" fill="#fff"/><circle cx="${k[0]}" cy="${k[1]}" r="6.4" fill="#000"/></mask></defs>
+    <rect x="${t.x}" y="${t.y}" width="${t.w}" height="${t.h}" rx="3" fill="#fff" mask="url(#m)"/>
+    <circle cx="${k[0] + sx}" cy="${k[1] + sy}" r="2.5" fill="#fff"/>`;
+}
+const menuicon = document.getElementById("menuicon");
+menuicon.innerHTML = menuIcon();
+
+// ---------- HUD ----------
+const hud = document.getElementById("hud"), display = document.getElementById("display");
+const icons = {
+  vol: '<svg class="glyph" viewBox="0 0 18 18" fill="#fff"><path d="M2 7h3l4-3.5v11L5 11H2z"/><path d="M12 6.2a4 4 0 0 1 0 5.6M14.2 4a7 7 0 0 1 0 10" stroke="#fff" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>',
+  mute: '<svg class="glyph" viewBox="0 0 18 18" fill="#fff"><path d="M2 7h3l4-3.5v11L5 11H2z"/><path d="M12 7l4 4m0-4l-4 4" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg>',
+  sun: '<svg class="glyph" viewBox="0 0 18 18"><circle cx="9" cy="9" r="3.2" fill="#fff"/><g stroke="#fff" stroke-width="1.5" stroke-linecap="round"><path d="M9 1.5v1.6M9 14.9v1.6M1.5 9h1.6M14.9 9h1.6M3.7 3.7l1.1 1.1M13.2 13.2l1.1 1.1M3.7 14.3l1.1-1.1M13.2 4.8l1.1-1.1"/></g></svg>',
+  play: '<svg class="glyph" viewBox="0 0 18 18" fill="#fff"><path d="M3 3.5v11l7.5-5.5z"/><rect x="11.5" y="3.5" width="1.8" height="11" rx=".6"/><rect x="14.6" y="3.5" width="1.8" height="11" rx=".6"/></svg>',
+  lock: '<svg class="glyph" viewBox="0 0 18 18" fill="#fff"><rect x="3.5" y="8" width="11" height="8" rx="2"/><path d="M6 8V5.5a3 3 0 0 1 6 0V8" stroke="#fff" stroke-width="1.6" fill="none"/></svg>',
+  shot: '<svg class="glyph" viewBox="0 0 18 18" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"><path d="M2 6V3.5A1.5 1.5 0 0 1 3.5 2H6M12 2h2.5A1.5 1.5 0 0 1 16 3.5V6M16 12v2.5a1.5 1.5 0 0 1-1.5 1.5H12M6 16H3.5A1.5 1.5 0 0 1 2 14.5V12"/></svg>',
+};
+let hideT;
+function showHUD(html) {
+  hud.innerHTML = html;
+  hud.classList.add("on");
+  clearTimeout(hideT);
+  hideT = setTimeout(() => hud.classList.remove("on"), 1300);
+}
+function levelHUD(icon, v) {
+  const lit = Math.round(v * 16);
+  showHUD(icons[icon] + `<div class="bar">${Array.from({ length: 16 }, (_, i) => `<i class="${i < lit ? "l" : ""}"></i>`).join("")}</div><div class="num">${Math.round(v * 100)}</div>`);
+}
+function textHUD(icon, text) { showHUD(icons[icon] + `<div class="txt">${text}</div>`); }
+
+// ---------- State and actions ----------
+let volume = .45, brightness = .8, muted = false, playing = false;
+function setBrightness(v) {
+  brightness = Math.min(1, Math.max(0, v));
+  display.style.filter = `brightness(${.25 + .75 * brightness})`;
+  levelHUD("sun", brightness);
+}
+function setVolume(v) {
+  volume = Math.min(1, Math.max(0, v)); muted = false;
+  levelHUD("vol", volume);
+}
+const flash = document.getElementById("flash"), veil = document.getElementById("lockveil");
+const actions = {
+  tl() { muted = !muted; textHUD(muted ? "mute" : "vol", muted ? "MUTED" : "SOUND ON"); },
+  tr() { playing = !playing; textHUD("play", playing ? "PLAYING" : "PAUSED"); },
+  bl() { veil.classList.add("on"); setTimeout(() => veil.classList.remove("on"), 1100); },
+  br() { flash.classList.remove("go"); void flash.offsetWidth; flash.classList.add("go"); textHUD("shot", "SAVED"); },
+};
+setBrightness(.8); hud.classList.remove("on");
+
+// ---------- The trackpad ----------
+const pad = document.getElementById("pad"), finger = document.getElementById("finger"), hint = document.getElementById("hint");
+const zones = Object.fromEntries([...pad.querySelectorAll(".zone")].map(z => [z.dataset.c || z.dataset.e, z]));
+function where(x, y) { // x, y in 0..1 (y from top)
+  const cx = .24, cy = .25, ew = .13;
+  if (x < cx && y < cy) return "tl"; if (x > 1 - cx && y < cy) return "tr";
+  if (x < cx && y > 1 - cy) return "bl"; if (x > 1 - cx && y > 1 - cy) return "br";
+  if (x < ew) return "l"; if (x > 1 - ew) return "r";
+  return null;
+}
+function ripple(px, py) {
+  const r = document.createElement("div"); r.className = "ripple";
+  r.style.left = px + "px"; r.style.top = py + "px"; pad.appendChild(r); setTimeout(() => r.remove(), 520);
+}
+function buzz(ms) { if (navigator.vibrate) navigator.vibrate(ms); }
+
+let last = null, slide = null, armedT;
+function down(x, y, px, py) {
+  finger.style.left = px + "px"; finger.style.top = py + "px"; finger.classList.add("on", "press");
+  ripple(px, py);
+  const z = where(x, y);
+  if (z === "l" || z === "r") {
+    slide = { edge: z, y0: y, v0: z === "l" ? brightness : volume };
+    zones[z].classList.add("active"); buzz(8);
+    return;
+  }
+  if (!z) { last = null; return; }
+  const now = performance.now();
+  Object.values(zones).forEach(el => el.classList.remove("armed"));
+  if (last && last.z === z && now - last.t < 450) {
+    last = null; zones[z].classList.add("fire"); buzz(20);
+    setTimeout(() => zones[z].classList.remove("fire"), 600);
+    menuicon.innerHTML = menuIcon(z); setTimeout(() => (menuicon.innerHTML = menuIcon()), 700);
+    actions[z]();
+    hint.innerHTML = "Nice. Now <b>drag an edge</b> up or down";
+  } else {
+    last = { z, t: now }; zones[z].classList.add("armed"); buzz(6);
+    clearTimeout(armedT); armedT = setTimeout(() => zones[z].classList.remove("armed"), 450);
+  }
+}
+function move(x, y, px, py) {
+  finger.style.left = px + "px"; finger.style.top = py + "px";
+  if (!slide) return;
+  const v = slide.v0 + (slide.y0 - y) * 1.3;
+  slide.edge === "l" ? setBrightness(v) : setVolume(v);
+}
+function up() {
+  finger.classList.remove("press");
+  setTimeout(() => finger.classList.remove("on"), 120);
+  if (slide) { zones[slide.edge].classList.remove("active"); slide = null; }
+}
+function pos(e) {
+  const b = pad.getBoundingClientRect();
+  return [(e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height, e.clientX - b.left, e.clientY - b.top];
+}
+let demoOn = true, idleT;
+function userActed() { demoOn = false; clearTimeout(idleT); idleT = setTimeout(() => { demoOn = true; runDemo(); }, 9000); }
+pad.addEventListener("pointerdown", e => { userActed(); pad.setPointerCapture(e.pointerId); down(...pos(e)); });
+pad.addEventListener("pointermove", e => { if (e.buttons || e.pointerType === "touch") move(...pos(e)); });
+pad.addEventListener("pointerup", up);
+pad.addEventListener("pointercancel", up);
+
+// ---------- Ghost finger demo (until the visitor takes over) ----------
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function ghostTap(x, y) {
+  const b = pad.getBoundingClientRect();
+  down(x, y, x * b.width, y * b.height); await sleep(90); up(); await sleep(160);
+}
+async function ghostSlide(x, y0, y1) {
+  const b = pad.getBoundingClientRect();
+  down(x, y0, x * b.width, y0 * b.height);
+  for (let i = 1; i <= 30; i++) {
+    if (!demoOn) return up();
+    const y = y0 + (y1 - y0) * (i / 30); move(x, y, x * b.width, y * b.height); await sleep(26);
+  }
+  await sleep(120); up();
+}
+let demoRunning = false;
+async function runDemo() {
+  if (demoRunning) return; demoRunning = true;
+  const steps = [
+    () => ghostSlide(.95, .62, .36),
+    async () => { await ghostTap(.08, .12); await ghostTap(.08, .12); },
+    async () => { await ghostTap(.08, .12); await ghostTap(.08, .12); },
+    () => ghostSlide(.05, .40, .66),
+    () => ghostSlide(.05, .66, .40),
+    async () => { await ghostTap(.92, .12); await ghostTap(.92, .12); },
+    async () => { await ghostTap(.92, .88); await ghostTap(.92, .88); },
+  ];
+  while (demoOn) {
+    for (const s of steps) {
+      if (!demoOn) break;
+      await s(); await sleep(1500);
+    }
+  }
+  demoRunning = false;
+}
+const io0 = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting && demoOn) runDemo(); }), { threshold: .4 });
+io0.observe(pad);
+
+// ---------- Misc ----------
+const clock = document.getElementById("clock");
+function tick() {
+  const d = new Date();
+  clock.textContent = d.toLocaleDateString("en-US", { weekday: "short" }) + " " + d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M/, "");
+  document.getElementById("lockveil").textContent = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M/, "");
+}
+tick(); setInterval(tick, 10000);
+
+document.getElementById("copy").addEventListener("click", e => {
+  navigator.clipboard.writeText(document.getElementById("cmd").textContent);
+  e.target.textContent = "COPIED"; setTimeout(() => (e.target.textContent = "COPY"), 1400);
+});
+const nav = document.getElementById("nav");
+addEventListener("scroll", () => nav.classList.toggle("scrolled", scrollY > 8), { passive: true });
+const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }), { rootMargin: "0px 0px -8% 0px" });
+document.querySelectorAll(".rv").forEach((el, i) => { el.style.transitionDelay = (el.closest(".grid,.steps") ? (i % 4) * 60 : 0) + "ms"; io.observe(el); });
+</script>
+</body>
+</html>

@@ -190,6 +190,10 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-panel"), i + 1 < Comma
     m.accessibility = !CommandLine.arguments.contains("--issue")
     m.welcomed = !CommandLine.arguments.contains("--welcome")
     if CommandLine.arguments.contains("--welcome-half") { m.welcomed = false; m.triedCorner = true }
+    if let j = CommandLine.arguments.firstIndex(of: "--volume"), j + 1 < CommandLine.arguments.count {
+        m.volume = Double(CommandLine.arguments[j + 1]) ?? m.volume
+    }
+    m.config.appearance = CommandLine.arguments.contains("--light") ? "light" : "dark" // snapshot shows its own mode selected
     if let j = CommandLine.arguments.firstIndex(of: "--brightness"), j + 1 < CommandLine.arguments.count {
         m.brightness = Double(CommandLine.arguments[j + 1]) ?? m.brightness
     }

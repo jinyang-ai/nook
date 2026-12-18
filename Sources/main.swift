@@ -1,0 +1,138 @@
+// TrackpadCorners — menu bar app: corner double-taps + edge slides on the trackpad.
+import Cocoa
+import SwiftUI
+import ServiceManagement
+import CoreAudio
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var status: NSStatusItem!
+    var panel: PanelController?
+    var tapRetry: Timer?
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let img = NSImage(systemSymbolName: "hand.tap", accessibilityDescription: "Trackpad Corners")?
+            .withSymbolConfiguration(.init(pointSize: 15, weight: .medium))
+        img?.isTemplate = true
+        status.button?.image = img
+        status.button?.target = self
+        status.button?.action = #selector(togglePanel)
+        status.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        panel = PanelController()
+
+        if let err = Settings.reload() { HUD.shared.show(symbol: "exclamationmark.triangle", text: err) }
+
+        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(opts)
+        if !EventTap.install() {
+            // Picks up the permission as soon as it is granted, no relaunch needed.
+            tapRetry = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in
+                if EventTap.install() {
+                    t.invalidate(); self?.tapRetry = nil
+                    Model.shared.accessibility = true
+                    Log.write("accessibility granted, event tap installed")
+                    HUD.shared.show(symbol: "checkmark.circle.fill", text: "Accessibility allowed")
+                }
+            }
+        }
+
+        AppDelegate.restartTouches()
+        DeviceWatcher.start()
+        Log.write("launch: trackpads=\(Model.shared.trackpads) accessibility=\(AXIsProcessTrusted()) eventTap=\(EventTap.tap != nil)")
+        if Model.shared.trackpads == 0 { HUD.shared.show(symbol: "exclamationmark.triangle", text: "No trackpad found") }
+
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { AppDelegate.restartTouches() }
+        }
+        if CommandLine.arguments.contains("--open-panel") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.togglePanel() }
+        }
+    }
+
+    @objc func togglePanel() {
+        guard let button = status.button else { return }
+        panel?.toggle(from: button)
+    }
+
+    static func editConfig() {
+        _ = Config.load() // makes sure the file exists
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        p.arguments = ["-t", Config.url.path]
+        try? p.run()
+    }
+
+    static func reloadConfig() {
+        if let err = Settings.reload() {
+            HUD.shared.show(symbol: "exclamationmark.triangle", text: err)
+        } else {
+            Model.shared.config = Settings.config
+            HUD.shared.show(symbol: "checkmark.circle", text: "Config reloaded")
+        }
+    }
+
+    static func restartTouches() { Model.shared.trackpads = TouchListener.shared.start() }
+}
+
+// MARK: - Debug flags
+
+if let i = CommandLine.arguments.firstIndex(of: "--render-hud"), i + 1 < CommandLine.arguments.count {
+    // Draw the notch HUD (volume, brightness, text) under a fake notch to a PNG.
+    _ = NSApplication.shared
+    let rep = MainActor.assumeIsolated { () -> NSBitmapImageRep in
+        func hud(_ sym: String, _ level: Double?, _ text: String) -> some View {
+            let st = HUDState()
+            st.symbol = sym; st.level = level; st.text = text; st.visible = true; st.width = 216; st.topInset = 32
+            return HUDView(s: st).frame(width: 216, height: 66)
+        }
+        let view = VStack(spacing: 24) {
+            hud("speaker.wave.2.fill", 0.62, "")
+            hud("sun.max.fill", 0.45, "")
+            hud("speaker.slash.fill", nil, "Muted")
+        }
+        .padding(30)
+        .background(Color(red: 0.12, green: 0.12, blue: 0.14))
+        let r = ImageRenderer(content: view)
+        r.scale = 2
+        return NSBitmapImageRep(cgImage: r.cgImage!)
+    }
+    try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+    exit(0)
+}
+
+if let i = CommandLine.arguments.firstIndex(of: "--render-panel"), i + 1 < CommandLine.arguments.count {
+    // Draw the panel to a PNG (add --corners for the corner editor).
+    _ = NSApplication.shared
+    let m = Model.shared
+    m.refresh()
+    m.trackpads = 1
+    m.accessibility = true
+    m.editingCorners = CommandLine.arguments.contains("--corners")
+    let rep = MainActor.assumeIsolated { () -> NSBitmapImageRep in
+        let r = ImageRenderer(content: PanelView(solidBackground: true).environmentObject(m))
+        r.scale = 2
+        return NSBitmapImageRep(cgImage: r.cgImage!)
+    }
+    try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--selftest") {
+    print("MultitouchSupport:", MT.createList != nil && MT.register != nil && MT.start != nil)
+    print("DisplayServices:", DS.get != nil && DS.set != nil)
+    print("trackpads:", TouchListener.shared.start())
+    TouchListener.shared.stop()
+    if let dev = Audio.device() {
+        print("volume:", Audio.get(dev, Audio.volumeSel, Float32(0)) as Any, "muted:", Audio.get(dev, kAudioDevicePropertyMute, UInt32(0)) as Any)
+    }
+    if let id = Brightness.builtinDisplay(), let get = DS.get { var b: Float = 0; _ = get(id, &b); print("brightness:", b) }
+    print("accessibility:", AXIsProcessTrusted())
+    print("config:", Config.url.path, Settings.reload() ?? "ok")
+    exit(0)
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+app.run()

@@ -1,0 +1,743 @@
+// TrackpadCorners — menu bar app: corner double-taps + edge slides on the trackpad.
+import Cocoa
+import CoreAudio
+import AudioToolbox
+import ServiceManagement
+import IOKit
+import SwiftUI
+
+let debugMode = CommandLine.arguments.contains("--debug")
+func dlog(_ s: @autoclosure () -> String) {
+    if debugMode { FileHandle.standardError.write((s() + "\n").data(using: .utf8)!) }
+}
+func now() -> Double { ProcessInfo.processInfo.systemUptime }
+
+/// Gesture-level log at ~/Library/Logs/TrackpadCorners.log (no per-frame data).
+enum Log {
+    static let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/TrackpadCorners.log")
+    static let queue = DispatchQueue(label: "log")
+    static let fmt: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss.SSS"; return f }()
+    static func write(_ s: String) {
+        let line = "\(fmt.string(from: Date())) \(s)\n"
+        dlog(s)
+        queue.async {
+            if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); try? h.close() }
+            else { try? line.data(using: .utf8)!.write(to: url) }
+        }
+    }
+}
+
+// MARK: - Private frameworks (loaded at runtime)
+
+typealias MTContactCallback = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, Int32, Double, Int32) -> Int32
+
+enum MT {
+    static let handle = dlopen("/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport", RTLD_NOW)
+    static func sym<T>(_ name: String, _: T.Type) -> T? {
+        guard let h = handle, let p = dlsym(h, name) else { return nil }
+        return unsafeBitCast(p, to: T.self)
+    }
+    static let createList = sym("MTDeviceCreateList", (@convention(c) () -> Unmanaged<CFArray>?).self)
+    static let register = sym("MTRegisterContactFrameCallback", (@convention(c) (UnsafeMutableRawPointer?, MTContactCallback?) -> Void).self)
+    static let unregister = sym("MTUnregisterContactFrameCallback", (@convention(c) (UnsafeMutableRawPointer?, MTContactCallback?) -> Void).self)
+    static let start = sym("MTDeviceStart", (@convention(c) (UnsafeMutableRawPointer?, Int32) -> Void).self)
+    static let stop = sym("MTDeviceStop", (@convention(c) (UnsafeMutableRawPointer?) -> Void).self)
+    static let familyID = sym("MTDeviceGetFamilyID", (@convention(c) (UnsafeMutableRawPointer?, UnsafeMutablePointer<Int32>) -> Int32).self)
+}
+
+enum DS {
+    static let handle = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_NOW)
+    static func sym<T>(_ name: String, _: T.Type) -> T? {
+        guard let h = handle, let p = dlsym(h, name) else { return nil }
+        return unsafeBitCast(p, to: T.self)
+    }
+    static let get = sym("DisplayServicesGetBrightness", (@convention(c) (UInt32, UnsafeMutablePointer<Float>) -> Int32).self)
+    static let set = sym("DisplayServicesSetBrightness", (@convention(c) (UInt32, Float) -> Int32).self)
+    static let changed = sym("DisplayServicesBrightnessChanged", (@convention(c) (UInt32, Double) -> Int32).self)
+}
+
+// MARK: - Config
+
+enum Corner: String, CaseIterable { case topLeft, topRight, bottomLeft, bottomRight }
+enum Edge { case left, right }
+
+struct Config: Codable {
+    var corners: [String: String] = [
+        "topLeft": "mute",
+        "topRight": "playPause",
+        "bottomLeft": "lock",
+        "bottomRight": "keys:cmd+shift+4",
+    ]
+    var leftEdge = "brightness"
+    var rightEdge = "volume"
+    var sensitivity = 1.2          // level change per full trackpad height
+    var cornerSize = 0.14          // fraction of width that counts as a corner
+    var edgeWidth = 0.12           // fraction of width that counts as an edge strip
+    var doubleTapWindow = 0.4      // seconds between the two taps
+    var swallowCornerClicks = true // with tap-to-click on, don't click on corner taps
+    var typingGuard = 0.8          // seconds after a key press during which edges/corners ignore new touches
+    var maxContactSize = 0.0       // reject contacts with a larger area (0 = off; overlaps fingers, so unused)
+    var maxContactLength = 13.0    // reject contacts whose long axis exceeds this: fingers 7–12.6, wrists 13.4+
+    var haptics = true             // trackpad clicks at 10% detents and when a corner fires
+
+    init() {}
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        let def = Config()
+        corners = try c.decodeIfPresent([String: String].self, forKey: .corners) ?? def.corners
+        leftEdge = try c.decodeIfPresent(String.self, forKey: .leftEdge) ?? def.leftEdge
+        rightEdge = try c.decodeIfPresent(String.self, forKey: .rightEdge) ?? def.rightEdge
+        sensitivity = try c.decodeIfPresent(Double.self, forKey: .sensitivity) ?? def.sensitivity
+        cornerSize = try c.decodeIfPresent(Double.self, forKey: .cornerSize) ?? def.cornerSize
+        edgeWidth = try c.decodeIfPresent(Double.self, forKey: .edgeWidth) ?? def.edgeWidth
+        doubleTapWindow = try c.decodeIfPresent(Double.self, forKey: .doubleTapWindow) ?? def.doubleTapWindow
+        swallowCornerClicks = try c.decodeIfPresent(Bool.self, forKey: .swallowCornerClicks) ?? def.swallowCornerClicks
+        typingGuard = try c.decodeIfPresent(Double.self, forKey: .typingGuard) ?? def.typingGuard
+        maxContactSize = try c.decodeIfPresent(Double.self, forKey: .maxContactSize) ?? def.maxContactSize
+        maxContactLength = try c.decodeIfPresent(Double.self, forKey: .maxContactLength) ?? def.maxContactLength
+        haptics = try c.decodeIfPresent(Bool.self, forKey: .haptics) ?? def.haptics
+    }
+
+    static let url = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".config/trackpad-corners/config.json")
+
+    static func load() -> (Config, String?) {
+        if let data = try? Data(contentsOf: url) {
+            do { return (try JSONDecoder().decode(Config.self, from: data), nil) }
+            catch { return (Config(), "Config error: \(error.localizedDescription) — using defaults") }
+        }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try? enc.encode(Config()).write(to: url)
+        return (Config(), nil)
+    }
+}
+
+enum Settings {
+    private static let lock = NSLock()
+    private static var current = Config.load().0
+    static var config: Config { lock.lock(); defer { lock.unlock() }; return current }
+    @discardableResult static func reload() -> String? {
+        let (c, err) = Config.load()
+        lock.lock(); current = c; lock.unlock()
+        return err
+    }
+    /// Change the config from the menu and save it to disk.
+    static func update(_ change: (inout Config) -> Void) {
+        lock.lock()
+        change(&current)
+        let c = current
+        lock.unlock()
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try? enc.encode(c).write(to: Config.url)
+    }
+}
+
+// State shared between the touch thread and the event tap (main thread).
+enum Shared {
+    private static let lock = NSLock()
+    private static var _sliding = false
+    private static var _lastCornerTap = 0.0
+    private static var _panelOpen = false
+    static var panelOpen: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _panelOpen }
+        set { lock.lock(); _panelOpen = newValue; lock.unlock() }
+    }
+    private static var _lastKey = -100.0
+    static var lastKey: Double {
+        get { lock.lock(); defer { lock.unlock() }; return _lastKey }
+        set { lock.lock(); _lastKey = newValue; lock.unlock() }
+    }
+    static var sliding: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _sliding }
+        set { lock.lock(); _sliding = newValue; lock.unlock() }
+    }
+    static var lastCornerTap: Double {
+        get { lock.lock(); defer { lock.unlock() }; return _lastCornerTap }
+        set { lock.lock(); _lastCornerTap = newValue; lock.unlock() }
+    }
+}
+
+// MARK: - Gesture engine (one per trackpad)
+
+// Position normalized 0...1 (y = 0 at the bottom); size = contact area, major = long axis (both raw units).
+struct Touch { let id: Int32; let x: Float; let y: Float; var size: Float = 0; var major: Float = 0 }
+
+final class Engine {
+    struct Track {
+        let startX: Float, startY: Float, startT: Double
+        var maxMove: Float = 0
+        var corner: Corner?
+        var edge: Edge?
+        let anchor: CGPoint?
+        var maxSize: Float = 0
+        var maxMajor: Float = 0
+        var blocked: String? // why this touch can't trigger anything
+        var slid = false
+    }
+    var tracks: [Int32: Track] = [:]
+    var peakFingers = 0
+    var slide: (edge: Edge, id: Int32, lastY: Float)?
+    var slidThisSequence = false
+    var lastTap: (corner: Corner, t: Double)?
+
+    static func tooBig(_ tr: Track, _ c: Config) -> Bool {
+        (c.maxContactSize > 0 && Double(tr.maxSize) > c.maxContactSize)
+            || (c.maxContactLength > 0 && Double(tr.maxMajor) > c.maxContactLength)
+    }
+
+    func cornerOf(_ x: Float, _ y: Float, _ c: Config) -> Corner? {
+        let cx = Float(c.cornerSize), cy = Float(min(0.45, c.cornerSize * 1.5)) // pad is wider than tall
+        let left = x < cx, right = x > 1 - cx, bottom = y < cy, top = y > 1 - cy
+        switch (left, right, top, bottom) {
+        case (true, _, true, _): return .topLeft
+        case (_, true, true, _): return .topRight
+        case (true, _, _, true): return .bottomLeft
+        case (_, true, _, true): return .bottomRight
+        default: return nil
+        }
+    }
+
+    func edgeOf(_ x: Float, _ c: Config) -> Edge? {
+        let w = Float(c.edgeWidth)
+        if x < w, c.leftEdge != "none" { return .left }
+        if x > 1 - w, c.rightEdge != "none" { return .right }
+        return nil
+    }
+
+    func frame(_ touches: [Touch], cfg: Config) {
+        let t = now()
+        let ids = Set(touches.map(\.id))
+        peakFingers = max(peakFingers, touches.count)
+
+        // Lifts
+        for (id, tr) in tracks where !ids.contains(id) {
+            tracks[id] = nil
+            if slide?.id == id { endSlide() }
+            if tr.blocked != nil || tr.edge != nil || tr.corner != nil {
+                // Calibration data for wrist rejection: one line per edge/corner contact.
+                Log.write(String(format: "contact %@ size=%.2f major=%.2f dur=%.2f move=%.3f slid=%d%@",
+                                 tr.edge.map { $0 == .left ? "leftEdge" : "rightEdge" } ?? tr.corner?.rawValue ?? "zone",
+                                 tr.maxSize, tr.maxMajor, t - tr.startT, tr.maxMove, tr.slid ? 1 : 0,
+                                 tr.blocked.map { " blocked=" + $0 } ?? ""))
+            }
+            if let corner = tr.corner {
+                let dur = t - tr.startT
+                if !slidThisSequence, peakFingers == 1, dur < 0.3, tr.maxMove < 0.04 {
+                    tapped(corner, t, cfg)
+                } else {
+                    Log.write(String(format: "corner touch ignored: %@ fingers=%d dur=%.2f move=%.3f slid=%d",
+                                     corner.rawValue, peakFingers, dur, tr.maxMove, slidThisSequence ? 1 : 0))
+                }
+            }
+        }
+
+        // New touches and movement
+        for tc in touches {
+            if var tr = tracks[tc.id] {
+                tr.maxMove = max(tr.maxMove, hypot(tc.x - tr.startX, tc.y - tr.startY))
+                tr.maxSize = max(tr.maxSize, tc.size)
+                tr.maxMajor = max(tr.maxMajor, tc.major)
+                if tr.blocked == nil, Engine.tooBig(tr, cfg) { tr.blocked = "wrist" }
+                if tr.blocked != nil { tr.edge = nil; tr.corner = nil }
+                tracks[tc.id] = tr
+            } else {
+                let edge = edgeOf(tc.x, cfg)
+                var tr = Track(startX: tc.x, startY: tc.y, startT: t,
+                               corner: cornerOf(tc.x, tc.y, cfg), edge: edge,
+                               anchor: edge != nil ? CGEvent(source: nil)?.location : nil,
+                               maxSize: tc.size, maxMajor: tc.major)
+                if (tr.edge != nil || tr.corner != nil), t - Shared.lastKey < cfg.typingGuard {
+                    tr.blocked = "typing"
+                } else if Engine.tooBig(tr, cfg) {
+                    tr.blocked = "wrist"
+                }
+                if tr.blocked != nil { tr.edge = nil; tr.corner = nil }
+                tracks[tc.id] = tr
+            }
+        }
+
+        if touches.isEmpty {
+            peakFingers = 0
+            slidThisSequence = false
+            if slide != nil { endSlide() }
+            return
+        }
+
+        // Edge slide
+        if let s = slide {
+            guard touches.count == 1, let tc = touches.first, tc.id == s.id, tracks[tc.id]?.blocked == nil else { endSlide(); return }
+            let smoothed = s.lastY + 0.3 * (tc.y - s.lastY) // low-pass: kills sensor jitter
+            let d = smoothed - s.lastY
+            slide?.lastY = smoothed
+            if d != 0 { Actions.slide(s.edge, delta: Double(d) * cfg.sensitivity, cfg) }
+        } else if touches.count == 1, peakFingers == 1, let tc = touches.first,
+                  let tr = tracks[tc.id], let edge = tr.edge {
+            let dy = tc.y - tr.startY, dx = tc.x - tr.startX
+            if t - Shared.lastKey < cfg.typingGuard {
+                tracks[tc.id]?.blocked = "typing"; tracks[tc.id]?.edge = nil
+            } else if abs(dy) > 0.03, abs(dy) > 1.5 * abs(dx) {
+                slide = (edge, tc.id, tc.y)
+                tracks[tc.id]?.slid = true
+                slidThisSequence = true
+                Shared.sliding = true
+                if let a = tr.anchor {
+                    DispatchQueue.main.async { CGWarpMouseCursorPosition(a); CGAssociateMouseAndMouseCursorPosition(1) }
+                }
+                dlog("slide start \(edge)")
+                Actions.slide(edge, delta: Double(dy) * cfg.sensitivity, cfg)
+            }
+        }
+    }
+
+    func endSlide() {
+        slide = nil
+        Shared.sliding = false
+        DispatchQueue.main.async { Audio.end(); Brightness.slideLevel = nil }
+        dlog("slide end")
+    }
+
+    func tapped(_ c: Corner, _ t: Double, _ cfg: Config) {
+        Shared.lastCornerTap = t
+        Log.write("tap \(c.rawValue)")
+        if let last = lastTap, last.corner == c, t - last.t < cfg.doubleTapWindow {
+            lastTap = nil
+            DispatchQueue.main.async { Model.shared.flashCorner(c) }
+            Actions.corner(c, cfg)
+        } else {
+            lastTap = (c, t)
+        }
+    }
+}
+
+// MARK: - Touch listener
+
+/// Forwards touches to the panel's live trackpad view, coalesced to one main-thread update at a time.
+enum LiveTouches {
+    private static let lock = NSLock()
+    private static var latest: [Touch] = []
+    private static var pending = false
+    static func publish(_ t: [Touch]) {
+        lock.lock()
+        latest = t
+        let schedule = !pending
+        pending = true
+        lock.unlock()
+        guard schedule else { return }
+        DispatchQueue.main.async {
+            lock.lock(); let t = latest; pending = false; lock.unlock()
+            Model.shared.touches = t
+        }
+    }
+}
+
+/// Restarts the touch listener when a trackpad is connected or removed (Magic Trackpad, wake, etc.).
+enum DeviceWatcher {
+    private static var port: IONotificationPortRef?
+    private static var iterators: [io_iterator_t] = []
+    private static var pending: DispatchWorkItem?
+    private static var armed = false
+
+    static func start() {
+        guard port == nil, let p = IONotificationPortCreate(kIOMainPortDefault) else { return }
+        port = p
+        CFRunLoopAddSource(CFRunLoopGetMain(), IONotificationPortGetRunLoopSource(p).takeUnretainedValue(), .defaultMode)
+        let callback: IOServiceMatchingCallback = { _, iterator in
+            DeviceWatcher.drain(iterator)
+            DeviceWatcher.changed()
+        }
+        for type in [kIOFirstMatchNotification, kIOTerminatedNotification] {
+            var it: io_iterator_t = 0
+            if IOServiceAddMatchingNotification(p, type, IOServiceMatching("AppleMultitouchDevice"), callback, nil, &it) == KERN_SUCCESS {
+                drain(it) // arms the notification; existing devices are already handled at launch
+                iterators.append(it)
+            }
+        }
+        armed = true
+    }
+
+    private static func drain(_ it: io_iterator_t) {
+        while case let obj = IOIteratorNext(it), obj != 0 { IOObjectRelease(obj) }
+    }
+
+    private static func changed() {
+        guard armed else { return }
+        pending?.cancel()
+        let work = DispatchWorkItem {
+            let before = Model.shared.trackpads
+            AppDelegate.restartTouches()
+            let after = Model.shared.trackpads
+            Log.write("trackpads changed: \(before) -> \(after)")
+            if after > before { HUD.shared.show(symbol: "rectangle.and.hand.point.up.left.fill", text: "Trackpad connected") }
+        }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work) // let the device finish setting up
+    }
+}
+
+let contactCallback: MTContactCallback = { device, touches, count, _, _ in
+    var list: [Touch] = []
+    if let touches, count > 0 {
+        let base = UnsafeRawPointer(touches)
+        for i in 0..<Int(count) {
+            let b = base.advanced(by: i * 96) // sizeof(MTTouch)
+            let state = b.loadUnaligned(fromByteOffset: 20, as: Int32.self)
+            guard state == 3 || state == 4 else { continue } // MakeTouch / Touching
+            list.append(Touch(id: b.loadUnaligned(fromByteOffset: 16, as: Int32.self),
+                              x: b.loadUnaligned(fromByteOffset: 32, as: Float.self),
+                              y: b.loadUnaligned(fromByteOffset: 36, as: Float.self),
+                              size: b.loadUnaligned(fromByteOffset: 48, as: Float.self),
+                              major: b.loadUnaligned(fromByteOffset: 60, as: Float.self)))
+        }
+    }
+    if debugMode, !list.isEmpty {
+        dlog(list.map { String(format: "#%d (%.2f, %.2f)", $0.id, $0.x, $0.y) }.joined(separator: "  "))
+    }
+    TouchListener.shared.handle(device: device, touches: list)
+    if Shared.panelOpen { LiveTouches.publish(list) }
+    return 0
+}
+
+final class TouchListener {
+    static let shared = TouchListener()
+    private let lock = NSLock()
+    private var devices: [UnsafeMutableRawPointer] = []
+    private var deviceList: CFArray?
+    private var engines: [Int: Engine] = [:]
+    private var _enabled = true
+    var enabled: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _enabled }
+        set { lock.lock(); _enabled = newValue; engines = [:]; lock.unlock(); Shared.sliding = false }
+    }
+
+    @discardableResult func start() -> Int {
+        stop()
+        guard let create = MT.createList, let reg = MT.register, let startFn = MT.start,
+              let arr = create()?.takeRetainedValue() else { return 0 }
+        deviceList = arr
+        for i in 0..<CFArrayGetCount(arr) {
+            guard let raw = CFArrayGetValueAtIndex(arr, i) else { continue }
+            let dev = UnsafeMutableRawPointer(mutating: raw)
+            var family: Int32 = 0
+            _ = MT.familyID?(dev, &family)
+            if family == 112 || family == 113 { continue } // Magic Mouse
+            reg(dev, contactCallback)
+            startFn(dev, 0)
+            devices.append(dev)
+            dlog("listening on device family \(family)")
+        }
+        return devices.count
+    }
+
+    func stop() {
+        for d in devices { MT.unregister?(d, contactCallback); MT.stop?(d) }
+        devices = []
+        deviceList = nil
+        lock.lock(); engines = [:]; lock.unlock()
+        Shared.sliding = false
+    }
+
+    func handle(device: UnsafeMutableRawPointer?, touches: [Touch]) {
+        lock.lock(); defer { lock.unlock() }
+        guard _enabled else { return }
+        let key = Int(bitPattern: device)
+        let engine = engines[key] ?? Engine()
+        engines[key] = engine
+        engine.frame(touches, cfg: Settings.config)
+    }
+}
+
+// MARK: - Actions
+
+enum Actions {
+    static func slide(_ edge: Edge, delta: Double, _ cfg: Config) {
+        let kind = edge == .left ? cfg.leftEdge : cfg.rightEdge
+        DispatchQueue.main.async {
+            switch kind {
+            case "volume": Audio.nudge(delta)
+            case "brightness": Brightness.nudge(delta)
+            default: break
+            }
+        }
+    }
+
+    static func corner(_ c: Corner, _ cfg: Config) {
+        let action = cfg.corners[c.rawValue] ?? "none"
+        Log.write("double tap \(c.rawValue) -> \(action) (accessibility: \(AXIsProcessTrusted()))")
+        DispatchQueue.main.async { run(action) }
+    }
+
+    static let needsAccessibility: Set<String> = ["playPause", "next", "previous", "lock"]
+
+    static func run(_ a: String) {
+        if (needsAccessibility.contains(a) || a.hasPrefix("keys:")) && !AXIsProcessTrusted() {
+            HUD.shared.show(symbol: "lock.trianglebadge.exclamationmark", text: "Allow Accessibility to use this")
+            return
+        }
+        switch a {
+        case "none", "": break
+        case "mute": Audio.toggleMute()
+        case "playPause": MediaKey.post(16); HUD.shared.show(symbol: "playpause.fill", text: "Play / Pause")
+        case "next": MediaKey.post(17); HUD.shared.show(symbol: "forward.fill", text: "Next")
+        case "previous": MediaKey.post(18); HUD.shared.show(symbol: "backward.fill", text: "Previous")
+        case "lock": Keys.press("ctrl+cmd+q")
+        case "keys:cmd+shift+4": HUD.shared.show(symbol: "camera.viewfinder", text: "Screenshot"); Keys.press("cmd+shift+4")
+        case "missionControl":
+            HUD.shared.show(symbol: "rectangle.3.group", text: "Mission Control")
+            NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: "/System/Applications/Mission Control.app"),
+                                               configuration: .init())
+        default:
+            if a.hasPrefix("keys:") {
+                HUD.shared.show(symbol: "command", text: String(a.dropFirst(5)))
+                Keys.press(String(a.dropFirst(5)))
+            } else if a.hasPrefix("shell:") {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+                p.arguments = ["-lc", String(a.dropFirst(6))]
+                try? p.run()
+            } else if a.hasPrefix("open:") {
+                let target = String(a.dropFirst(5))
+                let url = target.contains("://") ? URL(string: target) : URL(fileURLWithPath: (target as NSString).expandingTildeInPath)
+                if let url { NSWorkspace.shared.open(url) }
+            } else {
+                HUD.shared.show(symbol: "questionmark.circle", text: "Unknown action: \(a)")
+            }
+        }
+    }
+}
+
+enum Audio {
+    static func device() -> AudioObjectID? {
+        var id = AudioObjectID(0)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+                                              mScope: kAudioObjectPropertyScopeGlobal,
+                                              mElement: kAudioObjectPropertyElementMain)
+        let err = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &id)
+        return err == noErr && id != 0 ? id : nil
+    }
+    static func address(_ sel: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+    }
+    static func get<T: BitwiseCopyable>(_ dev: AudioObjectID, _ sel: AudioObjectPropertySelector, _ initial: T) -> T? {
+        var addr = address(sel), value = initial
+        var size = UInt32(MemoryLayout<T>.size)
+        guard AudioObjectHasProperty(dev, &addr) else { return nil }
+        return AudioObjectGetPropertyData(dev, &addr, 0, nil, &size, &value) == noErr ? value : nil
+    }
+    @discardableResult static func set<T: BitwiseCopyable>(_ dev: AudioObjectID, _ sel: AudioObjectPropertySelector, _ v: T) -> Bool {
+        var addr = address(sel), value = v
+        guard AudioObjectHasProperty(dev, &addr) else { return false }
+        return AudioObjectSetPropertyData(dev, &addr, 0, nil, UInt32(MemoryLayout<T>.size), &value) == noErr
+    }
+    static let volumeSel = kAudioHardwareServiceDeviceProperty_VirtualMainVolume
+
+    static func symbol(_ v: Float, muted: Bool) -> String {
+        if muted || v <= 0.001 { return "speaker.slash.fill" }
+        return v < 0.34 ? "speaker.wave.1.fill" : v < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill"
+    }
+
+    static func current() -> (level: Float32, muted: Bool)? {
+        guard let dev = device(), let v = get(dev, volumeSel, Float32(0)) else { return nil }
+        return (v, (get(dev, kAudioDevicePropertyMute, UInt32(0)) ?? 0) != 0)
+    }
+
+    // While sliding/dragging we keep our own level and the UI follows it every frame, but the device
+    // only gets ~20 updates a second: Bluetooth/AirPlay outputs lag and jump when flooded.
+    static var slideLevel: Float32? { didSet { if slideLevel == nil { flush() } } }
+    static var slideMuted = false
+    static var lastWrite = 0.0
+    static var lastWritten: Float32 = -1
+    static var flushScheduled = false
+    static let writeInterval = 0.05
+    private static var pendingLevel: Float32?
+
+    @discardableResult static func begin() -> Bool {
+        if slideLevel != nil { return true }
+        guard let c = current() else {
+            HUD.shared.show(symbol: "speaker.slash", text: "This output has no volume control"); return false
+        }
+        slideLevel = c.level
+        lastWritten = c.level
+        slideMuted = c.muted
+        return true
+    }
+
+    static func nudge(_ delta: Double) {
+        guard begin(), let l = slideLevel else { return }
+        apply(Float32(Double(l) + delta), hud: true)
+    }
+
+    static func apply(_ level: Float32, hud: Bool) {
+        guard begin() else { return }
+        let nv = min(1, max(0, level))
+        if hud, let old = slideLevel { Haptic.detents(from: Double(old), to: Double(nv)) }
+        slideLevel = nv
+        pendingLevel = nv
+        if slideMuted, nv > 0, let dev = device() { set(dev, kAudioDevicePropertyMute, UInt32(0)); slideMuted = false }
+        if hud { HUD.shared.show(symbol: symbol(nv, muted: slideMuted), level: slideMuted ? 0 : Double(nv)) }
+        Model.shared.levelChanged(volume: Double(nv), muted: slideMuted)
+        let wait = lastWrite + writeInterval - now()
+        if wait <= 0 { flush() }
+        else if !flushScheduled {
+            flushScheduled = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { flush() }
+        }
+    }
+
+    static func end() { slideLevel = nil }
+
+    static func flush() {
+        flushScheduled = false
+        guard let l = pendingLevel, abs(l - lastWritten) > 0.002, let dev = device() else { return }
+        set(dev, volumeSel, l)
+        lastWritten = l
+        lastWrite = now()
+        pendingLevel = nil
+    }
+
+    static var volumeBeforeMute: Float32?
+
+    static func toggleMute() {
+        guard let dev = device() else { return }
+        guard let m = get(dev, kAudioDevicePropertyMute, UInt32(0)) else {
+            // Output without a mute switch (common for Bluetooth): mute by volume instead.
+            let v = get(dev, volumeSel, Float32(0)) ?? 0
+            let target: Float32
+            if v > 0.001 { volumeBeforeMute = v; target = 0 } else { target = volumeBeforeMute ?? 0.4 }
+            set(dev, volumeSel, target)
+            HUD.shared.show(symbol: symbol(target, muted: false), text: target == 0 ? "Muted" : "Unmuted")
+            Model.shared.levelChanged(volume: Double(target), muted: false)
+            return
+        }
+        let newMuted: UInt32 = m == 0 ? 1 : 0
+        set(dev, kAudioDevicePropertyMute, newMuted)
+        let v = get(dev, volumeSel, Float32(0)) ?? 0
+        HUD.shared.show(symbol: symbol(v, muted: newMuted == 1), text: newMuted == 1 ? "Muted" : "Unmuted")
+        Model.shared.levelChanged(volume: Double(v), muted: newMuted == 1)
+    }
+}
+
+enum Brightness {
+    static func builtinDisplay() -> CGDirectDisplayID? {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var n: UInt32 = 0
+        CGGetOnlineDisplayList(16, &ids, &n)
+        return ids.prefix(Int(n)).first { CGDisplayIsBuiltin($0) != 0 }
+    }
+    static var slideLevel: Float?
+
+    static func current() -> Float? {
+        guard let id = builtinDisplay(), let get = DS.get else { return nil }
+        var b: Float = 0
+        _ = get(id, &b)
+        return b
+    }
+
+    static func nudge(_ delta: Double) {
+        guard let base = slideLevel ?? current() else {
+            HUD.shared.show(symbol: "sun.max", text: "Built-in display not available"); return
+        }
+        set(Float(Double(base) + delta), hud: true)
+    }
+
+    static func set(_ value: Float, hud: Bool) {
+        guard let id = builtinDisplay(), let s = DS.set else { return }
+        let nb = min(1, max(0, value))
+        if hud, let old = slideLevel ?? current() { Haptic.detents(from: Double(old), to: Double(nb)) }
+        slideLevel = nb
+        _ = s(id, nb)
+        _ = DS.changed?(id, Double(nb))
+        if hud { HUD.shared.show(symbol: nb < 0.4 ? "sun.min.fill" : "sun.max.fill", level: Double(nb)) }
+        Model.shared.levelChanged(brightness: Double(nb))
+    }
+}
+
+enum MediaKey {
+    // NX_KEYTYPE_*: 7 mute, 16 play, 17 next, 18 previous
+    static func post(_ key: Int32) {
+        for down in [true, false] {
+            let state: Int32 = down ? 0xA : 0xB
+            let ev = NSEvent.otherEvent(with: .systemDefined, location: .zero,
+                                        modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(state << 8)),
+                                        timestamp: 0, windowNumber: 0, context: nil, subtype: 8,
+                                        data1: Int((key << 16) | (state << 8)), data2: -1)
+            ev?.cgEvent?.post(tap: .cghidEventTap)
+        }
+    }
+}
+
+enum Keys {
+    static let codes: [String: CGKeyCode] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12,
+        "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23,
+        "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34,
+        "p": 35, "return": 36, "enter": 36, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43,
+        "/": 44, "n": 45, "m": 46, ".": 47, "tab": 48, "space": 49, "`": 50, "delete": 51, "escape": 53, "esc": 53,
+        "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101,
+        "f10": 109, "f11": 103, "f12": 111, "left": 123, "right": 124, "down": 125, "up": 126,
+    ]
+    static func press(_ combo: String) {
+        var flags: CGEventFlags = []
+        var key: CGKeyCode?
+        for part in combo.lowercased().split(separator: "+").map(String.init) {
+            switch part {
+            case "cmd", "command": flags.insert(.maskCommand)
+            case "shift": flags.insert(.maskShift)
+            case "ctrl", "control": flags.insert(.maskControl)
+            case "opt", "option", "alt": flags.insert(.maskAlternate)
+            case "fn": flags.insert(.maskSecondaryFn)
+            default: key = codes[part]
+            }
+        }
+        guard let key else { HUD.shared.show(symbol: "keyboard", text: "Unknown key in \(combo)"); return }
+        let src = CGEventSource(stateID: .hidSystemState)
+        for down in [true, false] {
+            let ev = CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: down)
+            ev?.flags = flags
+            ev?.post(tap: .cghidEventTap)
+        }
+    }
+}
+
+// MARK: - Event tap: freeze the cursor while sliding, eat tap-to-click in corners
+
+enum EventTap {
+    static var tap: CFMachPort?
+    static var swallowUp = false
+
+    static func install() -> Bool {
+        if tap != nil { return true }
+        let types: [CGEventType] = [.mouseMoved, .leftMouseDown, .leftMouseUp, .keyDown]
+        let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
+        guard let t = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
+                                        eventsOfInterest: mask, callback: tapCallback, userInfo: nil) else { return false }
+        tap = t
+        CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, t, 0), .commonModes)
+        CGEvent.tapEnable(tap: t, enable: true)
+        return true
+    }
+}
+
+let tapCallback: CGEventTapCallBack = { _, type, event, _ in
+    switch type {
+    case .tapDisabledByTimeout, .tapDisabledByUserInput:
+        if let t = EventTap.tap { CGEvent.tapEnable(tap: t, enable: true) }
+    case .keyDown:
+        Shared.lastKey = now()
+    case .mouseMoved:
+        if Shared.sliding { return nil }
+    case .leftMouseDown:
+        if Settings.config.swallowCornerClicks, now() - Shared.lastCornerTap < 0.2 {
+            EventTap.swallowUp = true
+            return nil
+        }
+    case .leftMouseUp:
+        if EventTap.swallowUp { EventTap.swallowUp = false; return nil }
+    default: break
+    }
+    return Unmanaged.passUnretained(event)
+}
+

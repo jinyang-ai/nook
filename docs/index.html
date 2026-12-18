@@ -809,7 +809,7 @@ const pad = $("pad"), finger = $("finger"), hint = $("hint");
 const TRY = "Try it: <b>double-tap a corner</b> or <b>drag an edge</b>";
 const zones = Object.fromEntries([...pad.querySelectorAll(".zone")].map(z => [z.dataset.c || z.dataset.e, z]));
 function where(x, y) {
-  const cx = .27, cy = .28, ew = .15;
+  const cx = .27, cy = .28, ew = EDGE;
   if (x < cx && y < cy) return "tl"; if (x > 1 - cx && y < cy) return "tr";
   if (x < cx && y > 1 - cy) return "bl"; if (x > 1 - cx && y > 1 - cy) return "br";
   if (x < ew) return "l"; if (x > 1 - ew) return "r";
@@ -819,23 +819,26 @@ function ripple(px, py) {
   const r = document.createElement("div"); r.className = "ripple";
   r.style.left = px + "px"; r.style.top = py + "px"; pad.appendChild(r); setTimeout(() => r.remove(), 520);
 }
-let last = null, slide = null, armedT;
+let last = null, slide = null, armedT, press = null;
+const EDGE = .15; // how far in from the side an edge strip reaches
+function startSlide(z, y) {
+  const k = z === "l" ? "bri" : "vol";
+  slide = { edge: z, k, y0: clamp(y), v0: k === "vol" && S.muted ? 0 : S[k] };
+  zones[z].classList.add("active"); np.querySelector(`.edge[data-e="${z}"]`).classList.add("active"); buzz(8);
+}
 function down(x, y, px, py) {
   finger.style.left = px + "px"; finger.style.top = py + "px"; finger.classList.add("on", "press");
   ripple(px, py);
   if (!S.on) { hint.innerHTML = "Nook is paused. <b>Switch it back on</b> in the panel"; return; }
   const z = where(x, y);
-  if (z === "l" || z === "r") {
-    const k = z === "l" ? "bri" : "vol";
-    slide = { edge: z, k, y0: y, v0: k === "vol" && S.muted ? 0 : S[k] };
-    zones[z].classList.add("active"); np.querySelector(`.edge[data-e="${z}"]`).classList.add("active"); buzz(8);
-    return;
-  }
+  if (z === "l" || z === "r") { startSlide(z, y); return; }
   if (!z) { last = null; return; }
+  // A corner sits on top of its edge strip: a press there is a tap, until it moves along the edge and becomes a slide.
+  press = x < EDGE ? { edge: "l", y } : x > 1 - EDGE ? { edge: "r", y } : null;
   const now = performance.now();
   Object.values(zones).forEach(el => el.classList.remove("armed"));
   if (last && last.z === z && now - last.t < 450) {
-    last = null; fire(z);
+    last = null; press = null; fire(z);
     if (!demoOn) hint.innerHTML = "Nice. Now <b>drag an edge</b> up or down";
   } else {
     last = { z, t: now }; zones[z].classList.add("armed"); buzz(6);
@@ -847,6 +850,10 @@ function move(x, y, px, py) {
   if (xc !== x) px = xc * pad.offsetWidth;
   if (yc !== y) py = yc * pad.offsetHeight;
   finger.style.left = px + "px"; finger.style.top = py + "px";
+  if (!slide && press && Math.abs(yc - press.y) > .04) { // the tap turned into a slide
+    last = null; clearTimeout(armedT); Object.values(zones).forEach(el => el.classList.remove("armed"));
+    startSlide(press.edge, press.y); press = null;
+  }
   if (!slide) return;
   // The trackpad's own height is the whole range: its top is 100 and its bottom is 0, wherever the slide began.
   const { y0, v0 } = slide;
@@ -855,6 +862,7 @@ function move(x, y, px, py) {
   stretch(clamp((y < 0 ? -y : y > 1 ? y - 1 : 0) * 4)); // pulling past the top or bottom still stretches
 }
 function up() {
+  press = null;
   finger.classList.remove("press");
   setTimeout(() => finger.classList.remove("on"), 120);
   if (slide) {

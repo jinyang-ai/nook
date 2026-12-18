@@ -843,11 +843,16 @@ function down(x, y, px, py) {
   }
 }
 function move(x, y, px, py) {
+  const xc = clamp(x), yc = clamp(y); // the finger stays on the trackpad, even when the pointer leaves it
+  if (xc !== x) px = xc * pad.offsetWidth;
+  if (yc !== y) py = yc * pad.offsetHeight;
   finger.style.left = px + "px"; finger.style.top = py + "px";
   if (!slide) return;
-  const raw = slide.v0 + (slide.y0 - y) * 1.2; // the app's default slide speed
-  setLevel(slide.k, raw);
-  stretch(clamp((raw > 1 ? raw - 1 : -raw) * 4));
+  // The trackpad's own height is the whole range: its top is 100 and its bottom is 0, wherever the slide began.
+  const { y0, v0 } = slide;
+  const v = yc <= y0 ? v0 + (y0 > 0 ? (y0 - yc) / y0 : 0) * (1 - v0) : v0 - (yc - y0) / (1 - y0) * v0;
+  setLevel(slide.k, v);
+  stretch(clamp((y < 0 ? -y : y > 1 ? y - 1 : 0) * 4)); // pulling past the top or bottom still stretches
 }
 function up() {
   finger.classList.remove("press");
@@ -892,7 +897,7 @@ async function runDemo() {
   if (demoRunning || !S.on) return; demoRunning = true;
   const dbl = (x, y) => async () => { await ghostTap(x, y); await ghostTap(x, y); };
   const steps = [ // panel open: the dials move. Panel closed: the notch does the talking.
-    () => ghostSlide(.05, .40, .68), () => ghostSlide(.05, .68, .38), dbl(.08, .12),
+    () => ghostSlide(.05, .40, .68), () => ghostSlide(.05, .68, .27), dbl(.08, .12),
     async () => setPanel(false),
     () => ghostSlide(.95, .66, .36), dbl(.92, .12), dbl(.92, .12), dbl(.08, .12), dbl(.92, .88),
     async () => setPanel(true),

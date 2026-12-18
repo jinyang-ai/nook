@@ -48,7 +48,7 @@ main() {
   local version; version=$(defaults read "$dir/Nook.app/Contents/Info" CFBundleShortVersionString)
   open "$dir/Nook.app"
   echo "Nook $version is in $dir and open."
-  echo "Its panel drops down from the menu bar: click ALLOW there to finish."
+  echo "System Settings opens on a list: switch Nook on there to finish."
 }
 
 main "$@"

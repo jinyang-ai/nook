@@ -223,143 +223,252 @@ extension View {
     }
 }
 
-// MARK: - Panel (native controls, laid out like a macOS menu bar extra)
+// MARK: - Panel (dot-matrix, monochrome, one red accent)
+
+enum N {
+    static let bg = Color(red: 0.035, green: 0.035, blue: 0.04)
+    static let red = Color(red: 0.87, green: 0.11, blue: 0.13)
+    static let dim = Color.white.opacity(0.42)
+    static let faint = Color.white.opacity(0.18)
+    static func mono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight, design: .monospaced)
+    }
+}
 
 struct PanelView: View {
     @EnvironmentObject var m: Model
     var solidBackground = false // for snapshots
     static let shadowPad: CGFloat = 26
-    static let width: CGFloat = 320
+    static let width: CGFloat = 340
 
     enum Issue: Equatable { case noTrackpad, noAccess }
     var issue: Issue? { m.trackpads == 0 ? .noTrackpad : (!m.accessibility ? .noAccess : nil) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10).appear(0, shown)
+        VStack(alignment: .leading, spacing: 18) {
+            header.appear(0, shown)
             if let issue {
-                IssueBanner(issue: issue)
-                    .padding(.horizontal, 12).padding(.bottom, 10)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                IssueStrip(issue: issue).transition(.opacity.combined(with: .move(edge: .top)))
             }
-            SectionDivider()
-            PanelSection("Brightness & Volume") { LevelsSection() }.appear(1, shown)
-            SectionDivider()
-            PanelSection("Double-tap a corner") { CornersSection() }.appear(2, shown)
-                .opacity(m.enabled ? 1 : 0.5)
-            SectionDivider()
-            PanelSection("Slide one finger along an edge") { EdgesSection() }.appear(3, shown)
-                .opacity(m.enabled ? 1 : 0.5)
-            SectionDivider()
-            PanelSection("Options") { OptionsSection() }.appear(4, shown)
-            SectionDivider()
-            VStack(spacing: 0) {
-                MenuRow(title: "Edit Config File…") { AppDelegate.editConfig() }
-                MenuRow(title: "Quit Trackpad Corners") { NSApp.terminate(nil) }
-            }
-            .padding(5)
-            .appear(5, shown)
+            VStack(alignment: .leading, spacing: 10) {
+                SectionHead(index: "01", title: "LEVELS", note: "DRAG ↕")
+                LevelsSection()
+            }.appear(1, shown)
+            VStack(alignment: .leading, spacing: 10) {
+                SectionHead(index: "02", title: "TRACKPAD", note: "CLICK A LABEL")
+                TrackpadMap().opacity(m.enabled ? 1 : 0.45)
+            }.appear(2, shown)
+            VStack(alignment: .leading, spacing: 10) {
+                SectionHead(index: "03", title: "SETTINGS", note: nil)
+                SettingsSection()
+            }.appear(3, shown)
+            footer.appear(4, shown)
         }
+        .padding(.horizontal, 16)
+        .padding(.top, 18)
+        .padding(.bottom, 14)
         .frame(width: Self.width)
         .background(background)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
-        .shadow(color: .black.opacity(0.3), radius: 20, y: 10)
-        .scaleEffect(shown ? 1 : 0.97, anchor: .top)
+        .overlay(Crosshairs().allowsHitTesting(false))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.12)))
+        .shadow(color: .black.opacity(0.55), radius: 24, y: 12)
+        .scaleEffect(shown ? 1 : 0.96, anchor: .top)
         .opacity(shown ? 1 : 0)
         .padding(Self.shadowPad)
+        .environment(\.colorScheme, .dark)
+        .foregroundStyle(.white)
         .animation(Theme.spring, value: issue)
         .animation(Theme.spring, value: m.enabled)
     }
 
     var shown: Bool { solidBackground || m.panelShown }
 
-    @ViewBuilder var background: some View {
-        if solidBackground { Color(nsColor: .windowBackgroundColor) } else { VisualEffect() }
+    var background: some View {
+        ZStack {
+            N.bg
+            if !solidBackground { VisualEffect().opacity(0.25) }
+            DotGrid(pitch: 11, radius: 0.7, color: .white.opacity(0.07))
+        }
     }
 
     var header: some View {
         HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Trackpad Corners").font(.system(size: 13, weight: .semibold))
-                Text(m.enabled ? (m.trackpads > 1 ? "On · \(m.trackpads) trackpads" : "On") : "Paused")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .contentTransition(.opacity)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Trackpad Corners").font(.system(size: 21, weight: .regular, design: .serif))
+                Text("DOUBLE-TAP · SLIDE").font(N.mono(9.5)).tracking(1.2).foregroundStyle(N.dim)
             }
             Spacer()
-            Toggle("Gestures", isOn: Binding(get: { m.enabled }, set: { m.setEnabled($0) }))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .help(m.enabled ? "Turn gestures off" : "Turn gestures on")
+            PowerChip(on: m.enabled) { m.setEnabled(!m.enabled) }
+        }
+    }
+
+    var footer: some View {
+        HStack(spacing: 6) {
+            TextButton("EDIT CONFIG ↗") { AppDelegate.editConfig() }
+            TextButton("QUIT") { NSApp.terminate(nil) }
+            Spacer()
+            Text(m.trackpads == 1 ? "1 TRACKPAD" : "\(m.trackpads) TRACKPADS")
+                .font(N.mono(9)).tracking(1).foregroundStyle(N.faint)
         }
     }
 }
 
-struct PanelSection<Content: View>: View {
-    let title: String
-    let content: Content
-    init(_ title: String, @ViewBuilder content: () -> Content) { self.title = title; self.content = content() }
+// MARK: Decoration
+
+struct DotGrid: View {
+    let pitch: CGFloat
+    let radius: CGFloat
+    let color: Color
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-            content
+        Canvas { ctx, size in
+            var path = Path()
+            var y = pitch / 2
+            while y < size.height {
+                var x = pitch / 2
+                while x < size.width {
+                    path.addEllipse(in: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
+                    x += pitch
+                }
+                y += pitch
+            }
+            ctx.fill(path, with: .color(color))
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-struct SectionDivider: View {
-    var body: some View { Divider().padding(.horizontal, 16) }
+/// "+" registration marks in the panel's corners.
+struct Crosshairs: View {
+    var body: some View {
+        GeometryReader { g in
+            let pts = [CGPoint(x: 9, y: 9), CGPoint(x: g.size.width - 9, y: 9),
+                       CGPoint(x: 9, y: g.size.height - 9), CGPoint(x: g.size.width - 9, y: g.size.height - 9)]
+            Path { p in
+                for c in pts {
+                    p.move(to: CGPoint(x: c.x - 3.5, y: c.y)); p.addLine(to: CGPoint(x: c.x + 3.5, y: c.y))
+                    p.move(to: CGPoint(x: c.x, y: c.y - 3.5)); p.addLine(to: CGPoint(x: c.x, y: c.y + 3.5))
+                }
+            }
+            .stroke(Color.white.opacity(0.28), lineWidth: 0.8)
+        }
+    }
 }
 
-/// Shown only when something needs fixing, with the one button that fixes it.
-struct IssueBanner: View {
-    @EnvironmentObject var m: Model
+struct SectionHead: View {
+    let index: String
+    let title: String
+    let note: String?
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(index).foregroundStyle(N.faint)
+            Text(title).foregroundStyle(N.dim)
+            Rectangle().fill(Color.white.opacity(0.1)).frame(height: 1)
+            if let note { Text(note).foregroundStyle(N.faint) }
+        }
+        .font(N.mono(9.5, .medium))
+        .tracking(1.3)
+    }
+}
+
+// MARK: Header controls
+
+/// "● ON" / "○ OFF" chip. The red dot breathes while gestures are live.
+struct PowerChip: View {
+    let on: Bool
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(on ? N.red : Color.clear)
+                    .overlay(Circle().strokeBorder(on ? Color.clear : N.dim, lineWidth: 1))
+                    .frame(width: 7, height: 7)
+                    .phaseAnimator(on ? [1.0, 0.45] : [1.0]) { v, p in v.opacity(p) } animation: { _ in .easeInOut(duration: 1.1) }
+                Text(on ? "ON" : "OFF").font(N.mono(11, .semibold)).tracking(1.5)
+                    .contentTransition(.numericText())
+            }
+            .foregroundStyle(hover ? Color.black : Color.white)
+            .padding(.horizontal, 12).frame(height: 28)
+            .background(Capsule().fill(hover ? Color.white : Color.white.opacity(0.08)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.18)))
+            .animation(Theme.snappy, value: on)
+            .animation(.easeOut(duration: 0.12), value: hover)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(Squish(scale: 0.92))
+        .onHover { hover = $0 }
+        .help(on ? "Gestures are on. Click to pause." : "Gestures are paused. Click to turn on.")
+    }
+}
+
+struct IssueStrip: View {
     let issue: PanelView.Issue
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-                .font(.system(size: 13))
-                .symbolEffect(.pulse, options: .repeating)
+        HStack(spacing: 10) {
+            Circle().fill(N.red).frame(width: 7, height: 7)
+                .phaseAnimator([1.0, 0.3]) { v, p in v.opacity(p) } animation: { _ in .easeInOut(duration: 0.7) }
             VStack(alignment: .leading, spacing: 2) {
-                Text(issue == .noAccess ? "Accessibility access is off" : "No trackpad found")
-                    .font(.system(size: 12, weight: .semibold))
-                Text(issue == .noAccess
-                     ? "Needed for media keys, lock and shortcuts. Turn on Trackpad Corners in the list."
-                     : "Connect a trackpad. Gestures start automatically.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button(issue == .noAccess ? "Open Accessibility Settings" : "Check Again") {
-                    if issue == .noAccess { Model.openAccessibilitySettings() } else { AppDelegate.restartTouches() }
-                }
-                .controlSize(.small)
-                .padding(.top, 4)
+                Text(issue == .noAccess ? "ACCESSIBILITY IS OFF" : "NO TRACKPAD FOUND").font(N.mono(10.5, .semibold)).tracking(1)
+                Text(issue == .noAccess ? "Needed for media keys, lock and shortcuts." : "Connect one. Gestures start on their own.")
+                    .font(.system(size: 11)).foregroundStyle(N.dim)
             }
             Spacer(minLength: 0)
+            InvertButton(issue == .noAccess ? "ALLOW →" : "RETRY") {
+                if issue == .noAccess { Model.openAccessibilitySettings() } else { AppDelegate.restartTouches() }
+            }
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.orange.opacity(0.12)))
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(N.red.opacity(0.7), lineWidth: 1))
     }
 }
 
-// MARK: Levels
+/// Solid white capsule with black mono text. The one "do this" button style.
+struct InvertButton: View {
+    let title: String
+    let action: () -> Void
+    init(_ title: String, action: @escaping () -> Void) { self.title = title; self.action = action }
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(N.mono(10, .semibold)).tracking(1)
+                .foregroundStyle(.black)
+                .padding(.horizontal, 11).frame(height: 24)
+                .background(Capsule().fill(Color.white))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(Squish(scale: 0.9))
+    }
+}
+
+struct TextButton: View {
+    let title: String
+    let action: () -> Void
+    @State private var hover = false
+    init(_ title: String, action: @escaping () -> Void) { self.title = title; self.action = action }
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(N.mono(9.5, .medium)).tracking(1.2)
+                .foregroundStyle(hover ? Color.black : N.dim)
+                .padding(.horizontal, 8).frame(height: 22)
+                .background(Capsule().fill(hover ? Color.white : Color.clear))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(Squish(scale: 0.92))
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
+    }
+}
+
+// MARK: 01 Levels — dot-matrix dials
 
 struct LevelsSection: View {
     @EnvironmentObject var m: Model
     var body: some View {
-        VStack(spacing: 8) {
-            LevelRow(icon: m.brightness < 0.4 ? "sun.min.fill" : "sun.max.fill", label: "Brightness",
-                     value: m.brightness, available: m.hasBrightness) { v, editing in
+        HStack(spacing: 14) {
+            Dial(title: "BRIGHTNESS", level: m.brightness, available: m.hasBrightness) { v, editing in
                 if let v { Brightness.set(Float(v), hud: false) }
                 if !editing { Brightness.slideLevel = nil }
             }
-            LevelRow(icon: Audio.symbol(Float(m.volume), muted: m.muted), label: "Volume",
-                     value: m.muted ? 0 : m.volume, available: m.hasVolume) { v, editing in
+            Dial(title: m.muted ? "MUTED" : "VOLUME", level: m.muted ? 0 : m.volume, available: m.hasVolume) { v, editing in
                 if let v { Audio.apply(Float32(v), hud: false) }
                 if !editing { Audio.end() }
             }
@@ -367,50 +476,142 @@ struct LevelsSection: View {
     }
 }
 
-/// Icon, native slider, percentage. Clicks the trackpad at every 10%.
-struct LevelRow: View {
-    let icon: String
-    let label: String
-    let value: Double
-    var available = true
+/// Round glyph matrix: the dim fill rises with the level, the number is lit on top.
+/// Drag up or down anywhere on it to change the level.
+struct Dial: View {
+    let title: String
+    let level: Double
+    let available: Bool
     let onChange: (Double?, Bool) -> Void
+    @State private var start: Double?
+    @State private var last = 0.0
+    @State private var hover = false
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: 18)
-            Slider(value: Binding(get: { value }, set: { new in
-                Haptic.detents(from: value, to: new)
-                onChange(new, true)
-            }), in: 0...1, onEditingChanged: { editing in if !editing { onChange(nil, false) } })
-            .controlSize(.small)
-            .disabled(!available)
-            .accessibilityLabel(label)
-            Text(available ? "\(Int((value * 100).rounded()))%" : "–")
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 34, alignment: .trailing)
-                .contentTransition(.numericText(value: value))
-                .animation(Theme.snappy, value: Int(value * 100))
+        let active = start != nil
+        VStack(spacing: 9) {
+            ZStack {
+                Circle().fill(Color.black)
+                Circle().strokeBorder(Color.white.opacity(active ? 0.5 : (hover ? 0.28 : 0.12)), lineWidth: 1)
+                DotMatrix(level: available ? level : 0, text: available ? "\(Int((level * 100).rounded()))" : "--", glow: active)
+                    .padding(9)
+            }
+            .frame(width: 147, height: 147)
+            .scaleEffect(active ? 1.025 : 1)
+            .animation(Theme.snappy, value: active)
+            .animation(.easeOut(duration: 0.15), value: hover)
+            .contentShape(Circle())
+            .onHover { h in
+                hover = h
+                if h { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+            }
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { v in
+                    guard available else { return }
+                    if start == nil { start = level; last = level }
+                    let new = min(1, max(0, start! - Double(v.translation.height) / 150))
+                    Haptic.detents(from: last, to: new)
+                    last = new
+                    onChange(new, true)
+                }
+                .onEnded { _ in
+                    guard available else { return }
+                    start = nil
+                    onChange(nil, false)
+                })
+            HStack {
+                Text(title).foregroundStyle(N.dim).contentTransition(.opacity)
+                Spacer()
+                Text(hover || active ? "↕" : "[\(Int((level * 100).rounded()))]").foregroundStyle(N.faint)
+                    .contentTransition(.numericText(value: level))
+            }
+            .font(N.mono(9.5, .medium)).tracking(1.1)
+            .padding(.horizontal, 4)
+            .animation(Theme.snappy, value: title)
         }
-        .help(available ? label : "\(label) can't be changed on this Mac")
+        .help(available ? "Drag up or down to change \(title.lowercased())" : "Not available on this Mac")
     }
 }
 
-// MARK: Corners (like System Settings › Hot Corners)
-
-struct CornersSection: View {
-    var body: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 8) { CornerPicker(corner: .topLeft); CornerPicker(corner: .topRight) }
-            TrackpadDiagram().frame(maxWidth: .infinity)
-            HStack(spacing: 8) { CornerPicker(corner: .bottomLeft); CornerPicker(corner: .bottomRight) }
+/// 4×7 dot font for digits.
+enum DotFont {
+    static let glyphs: [Character: [String]] = [
+        "0": [".##.", "#..#", "#..#", "#..#", "#..#", "#..#", ".##."],
+        "1": ["..#.", ".##.", "..#.", "..#.", "..#.", "..#.", ".###"],
+        "2": [".##.", "#..#", "...#", "..#.", ".#..", "#...", "####"],
+        "3": ["###.", "...#", "...#", ".##.", "...#", "...#", "###."],
+        "4": ["#..#", "#..#", "#..#", "####", "...#", "...#", "...#"],
+        "5": ["####", "#...", "###.", "...#", "...#", "#..#", ".##."],
+        "6": [".##.", "#...", "#...", "###.", "#..#", "#..#", ".##."],
+        "7": ["####", "...#", "..#.", "..#.", ".#..", ".#..", ".#.."],
+        "8": [".##.", "#..#", "#..#", ".##.", "#..#", "#..#", ".##."],
+        "9": [".##.", "#..#", "#..#", ".###", "...#", "...#", ".##."],
+        "-": ["....", "....", "....", "####", "....", "....", "...."],
+    ]
+    /// Lit cells (col, row) and the text's width in cells.
+    static func cells(_ s: String) -> (Set<Int>, Int) {
+        var lit = Set<Int>()
+        var x = 0
+        let gap = s.count <= 2 ? 2 : 1 // roomier spacing when it fits
+        for ch in s {
+            guard let g = glyphs[ch] else { continue }
+            for (r, row) in g.enumerated() {
+                for (c, ch) in row.enumerated() where ch == "#" { lit.insert((x + c) * 100 + r) }
+            }
+            x += 4 + gap
         }
+        return (lit, max(0, x - gap))
     }
 }
+
+struct DotMatrix: View {
+    let level: Double
+    let text: String
+    var glow = false
+    static let n = 17
+
+    var body: some View {
+        Canvas { ctx, size in
+            let n = Self.n
+            let p = size.width / CGFloat(n)
+            let r = p * 0.34
+            let (lit, w) = DotFont.cells(text)
+            let ox = (n - w) / 2, oy = (n - 7) / 2
+            let filled = Int((level * Double(n)).rounded())
+            let c = CGFloat(n - 1) / 2, rmax = CGFloat(n) / 2 - 0.35
+            var base = Path(), fill = Path(), digits = Path()
+            for row in 0..<n {
+                for col in 0..<n {
+                    let dx = CGFloat(col) - c, dy = CGFloat(row) - c
+                    if dx * dx + dy * dy > rmax * rmax { continue }
+                    let rect = CGRect(x: (CGFloat(col) + 0.5) * p - r, y: (CGFloat(row) + 0.5) * p - r, width: r * 2, height: r * 2)
+                    let inBox = col >= ox - 1 && col <= ox + w && row >= oy - 1 && row <= oy + 7
+                    if lit.contains((col - ox) * 100 + (row - oy)), col >= ox, row >= oy {
+                        digits.addEllipse(in: rect.insetBy(dx: -0.5, dy: -0.5))
+                    } else if inBox {
+                        base.addEllipse(in: rect) // keep a dark window behind the number so it always reads
+                    } else if n - 1 - row < filled {
+                        fill.addEllipse(in: rect)
+                    } else {
+                        base.addEllipse(in: rect)
+                    }
+                }
+            }
+            ctx.fill(base, with: .color(.white.opacity(0.09)))
+            ctx.fill(fill, with: .color(.white.opacity(0.34)))
+            if glow {
+                var g = ctx
+                g.addFilter(.shadow(color: .white.opacity(0.8), radius: 4))
+                g.fill(digits, with: .color(.white))
+            } else {
+                ctx.fill(digits, with: .color(.white))
+            }
+        }
+        .aspectRatio(1, contentMode: .fit)
+    }
+}
+
+// MARK: 02 Trackpad map
 
 extension Corner {
     var title: String {
@@ -429,212 +630,268 @@ extension Corner {
         case .bottomRight: .bottomTrailing
         }
     }
-}
-
-struct CornerPicker: View {
-    @EnvironmentObject var m: Model
-    let corner: Corner
-    var body: some View {
-        let current = m.config.corners[corner.rawValue] ?? "none"
-        var choices = Catalog.corner
-        let info = Catalog.info(current, in: Catalog.corner)
-        if !choices.contains(where: { $0.id == current }) { choices.insert(info, at: 0) }
-        return Picker(corner.title, selection: Binding(get: { current }, set: { id in
-            m.update { $0.corners[corner.rawValue] = id }
-        })) {
-            ForEach(choices) { a in
-                if a.id == "none" { Divider() }
-                Label(a.name, systemImage: a.symbol).tag(a.id)
-            }
-        }
-        .labelsHidden()
-        .pickerStyle(.menu)
-        .frame(maxWidth: .infinity)
-        .help("\(corner.title) corner: double-tap to run")
-    }
-}
-
-/// A small trackpad: corner marks light up when that corner fires; the shaded strips are the edge zones.
-struct TrackpadDiagram: View {
-    @EnvironmentObject var m: Model
-    static let size = CGSize(width: 150, height: 94)
-
-    var body: some View {
-        let W = Self.size.width
-        let ew = max(10, W * m.config.edgeWidth)
-        ZStack {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.18)))
-            HStack(spacing: 0) {
-                edgeZone(m.config.leftEdge, width: ew)
-                Spacer(minLength: 0)
-                edgeZone(m.config.rightEdge, width: ew)
-            }
-            .padding(4)
-            ForEach(Corner.allCases, id: \.self) { c in
-                CornerMark(corner: c, lit: m.flash == c)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: c.alignment)
-                    .padding(5)
-            }
-        }
-        .frame(width: Self.size.width, height: Self.size.height)
-        .animation(Theme.snappy, value: m.config.edgeWidth)
-        .accessibilityHidden(true)
-    }
-
-    @ViewBuilder func edgeZone(_ fn: String, width: CGFloat) -> some View {
-        let info = Catalog.info(fn, in: Catalog.edge)
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .fill(Color.primary.opacity(fn == "none" ? 0 : 0.08))
-            .overlay(Image(systemName: info.symbol)
-                .font(.system(size: 8, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .opacity(fn == "none" ? 0 : 1)
-                .contentTransition(.symbolEffect(.replace)))
-            .frame(width: width)
-    }
-}
-
-struct CornerMark: View {
-    let corner: Corner
-    let lit: Bool
-    var body: some View {
-        CornerBracket(corner: corner)
-            .stroke(lit ? Color.accentColor : Color.primary.opacity(0.45), style: StrokeStyle(lineWidth: lit ? 2.5 : 1.5, lineCap: .round))
-            .frame(width: 16, height: 16)
-            .background(
-                Circle().fill(Color.accentColor.opacity(lit ? 0.35 : 0))
-                    .frame(width: 30, height: 30)
-                    .blur(radius: 6)
-                    .offset(x: corner == .topLeft || corner == .bottomLeft ? -2 : 2,
-                            y: corner == .topLeft || corner == .topRight ? -2 : 2)
-            )
-            .scaleEffect(lit ? 1.25 : 1, anchor: corner.unitPoint)
-            .animation(.spring(response: 0.25, dampingFraction: 0.55), value: lit)
-    }
-}
-
-extension Corner {
-    var unitPoint: UnitPoint {
+    var arrow: String {
         switch self {
-        case .topLeft: .topLeading
-        case .topRight: .topTrailing
-        case .bottomLeft: .bottomLeading
-        case .bottomRight: .bottomTrailing
+        case .topLeft: "arrow.up.left"
+        case .topRight: "arrow.up.right"
+        case .bottomLeft: "arrow.down.left"
+        case .bottomRight: "arrow.down.right"
         }
     }
+    var trailing: Bool { self == .topRight || self == .bottomRight }
 }
 
-/// An L-shaped mark drawn into the given corner of its frame.
-struct CornerBracket: Shape {
-    let corner: Corner
-    func path(in r: CGRect) -> Path {
-        let rad: CGFloat = 5
-        var p = Path()
-        let left = corner == .topLeft || corner == .bottomLeft
-        let top = corner == .topLeft || corner == .topRight
-        let x = left ? r.minX : r.maxX, y = top ? r.minY : r.maxY
-        let dx: CGFloat = left ? 1 : -1, dy: CGFloat = top ? 1 : -1
-        p.move(to: CGPoint(x: x, y: y + dy * r.height))
-        p.addLine(to: CGPoint(x: x, y: y + dy * rad))
-        p.addQuadCurve(to: CGPoint(x: x + dx * rad, y: y), control: CGPoint(x: x, y: y))
-        p.addLine(to: CGPoint(x: x + dx * r.width, y: y))
-        return p
-    }
-}
-
-// MARK: Edges and options
-
-struct EdgesSection: View {
+/// The trackpad, drawn in dots. Each label is a button: corners open the double-tap action list,
+/// edges open the slide action list. The edge strips are drawn at the real edge width.
+struct TrackpadMap: View {
     @EnvironmentObject var m: Model
-    var body: some View {
-        VStack(spacing: 6) {
-            edgeRow("Left edge", \.leftEdge)
-            edgeRow("Right edge", \.rightEdge)
-        }
-    }
+    static let height: CGFloat = 150
 
-    func edgeRow(_ title: String, _ key: WritableKeyPath<Config, String>) -> some View {
-        HStack {
-            Text(title).font(.system(size: 13))
-            Spacer()
-            Picker(title, selection: Binding(get: { m.config[keyPath: key] }, set: { v in m.update { $0[keyPath: key] = v } })) {
-                ForEach(Catalog.edge) { a in
-                    if a.id == "none" { Divider() }
-                    Label(a.name, systemImage: a.symbol).tag(a.id)
+    var body: some View {
+        GeometryReader { g in
+            let ew = max(18, g.size.width * m.config.edgeWidth)
+            ZStack {
+                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.025))
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 1.8, lineCap: .round, dash: [0.01, 5.5]))
+                HStack(spacing: 0) {
+                    EdgeTag(edge: .left).frame(width: ew)
+                    Spacer(minLength: 0)
+                    EdgeTag(edge: .right).frame(width: ew)
+                }
+                .padding(3)
+                VStack(spacing: 4) {
+                    Text("DOUBLE-TAP A CORNER")
+                    Text("SLIDE ALONG AN EDGE")
+                }
+                .font(N.mono(8.5)).tracking(1.1).foregroundStyle(N.faint)
+                .allowsHitTesting(false)
+                ForEach(Corner.allCases, id: \.self) { c in
+                    CornerTag(corner: c)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: c.alignment)
+                        .padding(.horizontal, ew + 6)
+                        .padding(.vertical, 11)
                 }
             }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .fixedSize()
+            .animation(Theme.snappy, value: m.config.edgeWidth)
         }
+        .frame(height: Self.height)
     }
 }
 
-struct OptionsSection: View {
+struct CornerTag: View {
     @EnvironmentObject var m: Model
+    let corner: Corner
+    @State private var hover = false
+    @State private var taps = 0
+
     var body: some View {
-        VStack(spacing: 8) {
-            sliderRow("Slide speed", value: m.config.sensitivity, range: 0.5...3, step: 0.25,
-                      text: String(format: "%.2g×", m.config.sensitivity)) { v in m.update { $0.sensitivity = v } }
-            sliderRow("Edge width", value: m.config.edgeWidth, range: 0.06...0.22, step: 0.01,
-                      text: "\(Int((m.config.edgeWidth * 100).rounded()))%") { v in m.update { $0.edgeWidth = v } }
-            toggleRow("Haptic feedback", on: m.config.haptics) { v in m.update { $0.haptics = v } }
-            toggleRow("Open at login", on: m.login) { _ in m.toggleLogin() }
+        let current = m.config.corners[corner.rawValue] ?? "none"
+        let info = Catalog.info(current, in: Catalog.corner)
+        let flashing = m.flash == corner
+        let off = current == "none"
+        Button { taps += 1; menu(current, info) } label: {
+            HStack(spacing: 5) {
+                if corner.trailing { label(info, off) }
+                Image(systemName: corner.arrow).font(.system(size: 7.5, weight: .bold)).opacity(0.6)
+                if !corner.trailing { label(info, off) }
+            }
+            .foregroundStyle(hover || flashing ? Color.black : (off ? N.dim : Color.white))
+            .padding(.horizontal, 9).frame(height: 24)
+            .background(Capsule().fill(flashing ? N.red : (hover ? Color.white : Color.white.opacity(0.07))))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(hover || flashing ? 0 : 0.14)))
+            .scaleEffect(flashing ? 1.1 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.5), value: flashing)
+            .animation(.easeOut(duration: 0.12), value: hover)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(Squish(scale: 0.9))
+        .onHover { hover = $0 }
+        .help("\(corner.title) corner · double-tap runs “\(info.name)”. Click to change.")
+    }
+
+    func label(_ info: ActionInfo, _ off: Bool) -> some View {
+        HStack(spacing: 4) {
+            Text(off ? "NONE" : info.name.uppercased())
+                .font(N.mono(9.5, .medium)).tracking(0.6).lineLimit(1).fixedSize()
+                .contentTransition(.opacity)
+            Image(systemName: "chevron.down").font(.system(size: 6.5, weight: .heavy)).opacity(0.55)
         }
     }
 
-    func sliderRow(_ title: String, value: Double, range: ClosedRange<Double>, step: Double, text: String,
-                   set: @escaping (Double) -> Void) -> some View {
-        HStack(spacing: 10) {
-            Text(title).font(.system(size: 13))
-            Spacer()
-            Slider(value: Binding(get: { value }, set: { raw in
-                let v = ((raw / step).rounded() * step * 1000).rounded() / 1000
-                if v != value { Haptic.tick(); set(v) }
-            }), in: range)
-            .controlSize(.small)
-            .frame(width: 120)
-            .accessibilityLabel(title)
-            Text(text)
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 34, alignment: .trailing)
-        }
-    }
-
-    func toggleRow(_ title: String, on: Bool, set: @escaping (Bool) -> Void) -> some View {
-        HStack {
-            Text(title).font(.system(size: 13))
-            Spacer()
-            Toggle(title, isOn: Binding(get: { on }, set: set))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-        }
+    func menu(_ current: String, _ info: ActionInfo) {
+        var choices = Catalog.corner
+        if !choices.contains(where: { $0.id == current }) { choices.insert(info, at: 0) }
+        PopupMenu.show([PopItem(title: "\(corner.title) corner · double-tap")] + [.separator] + choices.map { a in
+            PopItem(title: a.name, symbol: a.symbol, checked: a.id == current) {
+                withAnimation(Theme.snappy) { m.update { $0.corners[corner.rawValue] = a.id } }
+            }
+        })
     }
 }
 
-/// Plain text row that highlights on hover, like a menu item.
-struct MenuRow: View {
-    let title: String
-    let action: () -> Void
+struct EdgeTag: View {
+    @EnvironmentObject var m: Model
+    let edge: Edge
     @State private var hover = false
+
     var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 13))
-                .foregroundStyle(hover ? Color.white : Color.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 11)
-                .frame(height: 24)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(hover ? Color.accentColor : Color.clear))
+        let id = edge == .left ? m.config.leftEdge : m.config.rightEdge
+        let info = Catalog.info(id, in: Catalog.edge)
+        let off = id == "none"
+        Button(action: { menu(id) }) {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white.opacity(hover ? 0.12 : (off ? 0 : 0.05)))
+                .overlay {
+                HStack(spacing: 5) {
+                    Image(systemName: info.symbol).font(.system(size: 8, weight: .bold)).rotationEffect(.degrees(edge == .left ? 90 : -90))
+                    Text(off ? "OFF" : info.name.uppercased()).font(N.mono(9, .medium)).tracking(1.2)
+                    Image(systemName: "chevron.down").font(.system(size: 6, weight: .heavy)).opacity(0.55)
+                }
+                .foregroundStyle(hover ? Color.white : (off ? N.faint : N.dim))
+                .fixedSize()
+                .rotationEffect(.degrees(edge == .left ? -90 : 90))
+                }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
+        .buttonStyle(Squish(scale: 0.97))
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
+        .help("\(edge == .left ? "Left" : "Right") edge · slide one finger for \(info.name.lowercased()). Click to change.")
+    }
+
+    func menu(_ current: String) {
+        PopupMenu.show([PopItem(title: "\(edge == .left ? "Left" : "Right") edge · slide")] + [.separator] + Catalog.edge.map { a in
+            PopItem(title: a.name, symbol: a.symbol, checked: a.id == current) {
+                withAnimation(Theme.snappy) {
+                    m.update { if edge == .left { $0.leftEdge = a.id } else { $0.rightEdge = a.id } }
+                }
+            }
+        })
+    }
+}
+
+// MARK: 03 Settings
+
+struct SettingsSection: View {
+    @EnvironmentObject var m: Model
+    var body: some View {
+        VStack(spacing: 0) {
+            row("SLIDE SPEED") {
+                DotSlider(value: m.config.sensitivity, range: 0.5...3, step: 0.25) { v in m.update { $0.sensitivity = v } }
+                value(String(format: "%.2g×", m.config.sensitivity))
+            }
+            row("EDGE WIDTH") {
+                DotSlider(value: m.config.edgeWidth, range: 0.06...0.22, step: 0.02) { v in m.update { $0.edgeWidth = v } }
+                value("\(Int((m.config.edgeWidth * 100).rounded()))%")
+            }
+            row("HAPTICS") { DotSwitch(on: m.config.haptics) { m.update { $0.haptics.toggle() } } }
+            row("OPEN AT LOGIN", last: true) { DotSwitch(on: m.login) { m.toggleLogin() } }
+        }
+    }
+
+    func row<C: View>(_ title: String, last: Bool = false, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text(title).font(N.mono(10.5, .medium)).tracking(1)
+                Spacer()
+                content()
+            }
+            .frame(height: 36)
+            if !last { DottedRule() }
+        }
+    }
+
+    func value(_ s: String) -> some View {
+        Text(s).font(N.mono(10.5, .medium)).foregroundStyle(N.dim).frame(width: 36, alignment: .trailing)
+            .contentTransition(.numericText())
+    }
+}
+
+struct DottedRule: View {
+    var body: some View {
+        Line().stroke(Color.white.opacity(0.16), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [0.01, 4]))
+            .frame(height: 1)
+    }
+    struct Line: Shape {
+        func path(in r: CGRect) -> Path { Path { $0.move(to: CGPoint(x: 1, y: r.midY)); $0.addLine(to: CGPoint(x: r.maxX - 1, y: r.midY)) } }
+    }
+}
+
+/// A row of dots, one per step. Click or drag across it; each step clicks the trackpad.
+struct DotSlider: View {
+    let value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let onChange: (Double) -> Void
+    @State private var hover = false
+    @State private var dragging = false
+
+    var count: Int { Int(((range.upperBound - range.lowerBound) / step).rounded()) + 1 }
+    var index: Int { Int(((value - range.lowerBound) / step).rounded()) }
+
+    var body: some View {
+        let n = count, idx = index
+        GeometryReader { g in
+            let pitch = g.size.width / CGFloat(n)
+            HStack(spacing: 0) {
+                ForEach(0..<n, id: \.self) { i in
+                    let on = i <= idx
+                    let head = i == idx
+                    Circle()
+                        .fill(on ? Color.white : Color.white.opacity(0.18))
+                        .frame(width: head ? (dragging ? 9 : 7) : (hover ? 5 : 4.5), height: head ? (dragging ? 9 : 7) : (hover ? 5 : 4.5))
+                        .shadow(color: .white.opacity(head && dragging ? 0.7 : 0), radius: 4)
+                        .frame(width: pitch, height: g.size.height)
+                }
+            }
+            .animation(Theme.snappy, value: idx)
+            .animation(Theme.snappy, value: dragging)
+            .animation(.easeOut(duration: 0.12), value: hover)
+            .contentShape(Rectangle())
+            .onHover { hover = $0 }
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { v in
+                    dragging = true
+                    let i = min(n - 1, max(0, Int(v.location.x / pitch)))
+                    if i != idx {
+                        Haptic.tick()
+                        onChange(((range.lowerBound + Double(i) * step) * 1000).rounded() / 1000)
+                    }
+                }
+                .onEnded { _ in dragging = false })
+        }
+        .frame(width: 140, height: 24)
+    }
+}
+
+/// Pill switch: hollow when off, solid white with a black dot when on.
+struct DotSwitch: View {
+    let on: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) { EmptyView() }.buttonStyle(DotSwitchStyle(on: on))
+    }
+}
+
+private struct DotSwitchStyle: ButtonStyle {
+    let on: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
+        HStack(spacing: 6) {
+            Text(on ? "ON" : "OFF").font(N.mono(9.5, .semibold)).tracking(1).foregroundStyle(on ? Color.white : N.dim)
+                .frame(width: 26, alignment: .trailing)
+            ZStack(alignment: on ? .trailing : .leading) {
+                Capsule().fill(on ? Color.white : Color.clear)
+                Capsule().strokeBorder(Color.white.opacity(on ? 0 : 0.35), lineWidth: 1)
+                Capsule().fill(on ? Color.black : Color.white.opacity(0.6))
+                    .frame(width: pressed ? 15 : 10, height: 10)
+                    .padding(4)
+            }
+            .frame(width: 38, height: 18)
+        }
+        .animation(.spring(response: 0.28, dampingFraction: 0.65), value: on)
+        .animation(Theme.snappy, value: pressed)
+        .contentShape(Rectangle())
     }
 }
 
@@ -764,26 +1021,28 @@ struct HUDView: View {
                     .symbolEffect(.bounce, value: s.bump)
                     .frame(width: 16)
                 if let level = s.level {
-                    GeometryReader { g in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.white.opacity(0.14))
-                            Capsule().fill(Color.white)
-                                .frame(width: max(4, g.size.width * level))
-                                .shadow(color: .white.opacity(0.45), radius: 4)
+                    // Dot row: one dot per 1/16th, lit up to the level.
+                    HStack(spacing: 0) {
+                        ForEach(0..<16, id: \.self) { i in
+                            let on = (Double(i) + 0.5) / 16 <= level
+                            Circle().fill(on ? Color.white : Color.white.opacity(0.16))
+                                .frame(width: 4.5, height: 4.5)
+                                .shadow(color: .white.opacity(on ? 0.5 : 0), radius: 2.5)
+                                .frame(maxWidth: .infinity)
                         }
                     }
-                    .frame(height: 4)
-                    .animation(.interactiveSpring(response: 0.18, dampingFraction: 0.9), value: level)
+                    .animation(.easeOut(duration: 0.08), value: Int(level * 16))
                     Text("\(Int((level * 100).rounded()))")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(.white.opacity(0.85))
                         .contentTransition(.numericText(value: level))
                         .animation(Theme.snappy, value: Int(level * 100))
                         .frame(width: 24, alignment: .trailing)
                 } else {
-                    Text(s.text)
-                        .font(.system(size: 11, weight: .medium))
+                    Text(s.text.uppercased())
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .tracking(0.8)
                         .foregroundStyle(.white.opacity(0.9))
                         .lineLimit(1)
                         .id(s.text)

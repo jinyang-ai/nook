@@ -4,22 +4,32 @@ import SwiftUI
 import ServiceManagement
 import CoreAudio
 
-/// Menu bar mark: a dotted trackpad outline with a dot in each corner.
-/// When a corner fires, that corner's dot grows for a moment.
+/// Menu bar mark: one solid trackpad tile with a corner bitten out and a dot sitting in that nook.
+/// The nook sits top-right; when a corner fires it jumps to that corner for a moment.
 enum StatusIcon {
     static func make(lit: Corner?) -> NSImage {
-        let img = NSImage(size: NSSize(width: 20, height: 16), flipped: true) { _ in
-            let outline = NSBezierPath(roundedRect: NSRect(x: 2.5, y: 2.5, width: 15, height: 11), xRadius: 3, yRadius: 3)
-            outline.lineWidth = 1.2
-            NSColor.black.setStroke()
-            outline.stroke()
-            let corners: [(Corner, NSPoint)] = [(.topLeft, NSPoint(x: 5.6, y: 5.6)), (.topRight, NSPoint(x: 14.4, y: 5.6)),
-                                                (.bottomLeft, NSPoint(x: 5.6, y: 10.4)), (.bottomRight, NSPoint(x: 14.4, y: 10.4))]
-            NSColor.black.setFill()
-            for (c, p) in corners {
-                let r: CGFloat = c == lit ? 1.9 : 0.95
-                NSBezierPath(ovalIn: NSRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)).fill()
+        let img = NSImage(size: NSSize(width: 20, height: 16), flipped: false) { _ in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            let tile = CGRect(x: 2, y: 2, width: 16, height: 12) // whole pixels: crisp at 1x
+            let k: CGPoint = switch lit ?? .topRight {
+            case .topLeft: CGPoint(x: tile.minX, y: tile.maxY)
+            case .topRight: CGPoint(x: tile.maxX, y: tile.maxY)
+            case .bottomLeft: CGPoint(x: tile.minX, y: tile.minY)
+            case .bottomRight: CGPoint(x: tile.maxX, y: tile.minY)
             }
+            let sx: CGFloat = k.x == tile.minX ? 1 : -1, sy: CGFloat = k.y == tile.minY ? 1 : -1
+            let bite: CGFloat = 6.4, dot: CGFloat = 2.5, off: CGFloat = 1
+            let rounded = CGPath(roundedRect: tile, cornerWidth: 3, cornerHeight: 3, transform: nil)
+            let clip = CGMutablePath()
+            clip.addPath(rounded)
+            clip.addEllipse(in: CGRect(x: k.x - bite, y: k.y - bite, width: bite * 2, height: bite * 2))
+            ctx.setFillColor(NSColor.black.cgColor)
+            ctx.saveGState()
+            ctx.addPath(clip); ctx.clip(using: .evenOdd)
+            ctx.addPath(rounded); ctx.fillPath()
+            ctx.restoreGState()
+            let c = CGPoint(x: k.x + sx * off, y: k.y + sy * off)
+            ctx.fillEllipse(in: CGRect(x: c.x - dot, y: c.y - dot, width: dot * 2, height: dot * 2))
             return true
         }
         img.isTemplate = true

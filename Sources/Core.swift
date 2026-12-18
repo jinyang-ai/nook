@@ -80,6 +80,7 @@ struct Config: Codable {
     var maxContactLength = 13.0    // reject contacts whose long axis exceeds this: fingers 7–12.6, wrists 13.4+
     var haptics = true             // trackpad clicks at 10% detents and when a corner fires
     var openAtLogin = false        // remembered so the login item survives moving or renaming the app
+    var appearance = "system"      // panel look: "system", "light" or "dark"
 
     init() {}
     init(from d: Decoder) throws {
@@ -98,6 +99,7 @@ struct Config: Codable {
         maxContactLength = try c.decodeIfPresent(Double.self, forKey: .maxContactLength) ?? def.maxContactLength
         haptics = try c.decodeIfPresent(Bool.self, forKey: .haptics) ?? def.haptics
         openAtLogin = try c.decodeIfPresent(Bool.self, forKey: .openAtLogin) ?? def.openAtLogin
+        appearance = try c.decodeIfPresent(String.self, forKey: .appearance) ?? def.appearance
     }
 
     static let url = FileManager.default.homeDirectoryForCurrentUser

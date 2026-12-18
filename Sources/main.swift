@@ -4,6 +4,30 @@ import SwiftUI
 import ServiceManagement
 import CoreAudio
 
+/// Menu bar mark: a dotted trackpad outline with a dot in each corner.
+/// When a corner fires, that corner's dot grows for a moment.
+enum StatusIcon {
+    static func make(lit: Corner?) -> NSImage {
+        let img = NSImage(size: NSSize(width: 20, height: 16), flipped: true) { _ in
+            let outline = NSBezierPath(roundedRect: NSRect(x: 2.5, y: 2.5, width: 15, height: 11), xRadius: 3, yRadius: 3)
+            outline.lineWidth = 1.2
+            NSColor.black.setStroke()
+            outline.stroke()
+            let corners: [(Corner, NSPoint)] = [(.topLeft, NSPoint(x: 5.6, y: 5.6)), (.topRight, NSPoint(x: 14.4, y: 5.6)),
+                                                (.bottomLeft, NSPoint(x: 5.6, y: 10.4)), (.bottomRight, NSPoint(x: 14.4, y: 10.4))]
+            NSColor.black.setFill()
+            for (c, p) in corners {
+                let r: CGFloat = c == lit ? 1.9 : 0.95
+                NSBezierPath(ovalIn: NSRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)).fill()
+            }
+            return true
+        }
+        img.isTemplate = true
+        img.accessibilityDescription = "Nook"
+        return img
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: NSStatusItem!
     var panel: PanelController?
@@ -11,10 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        let img = NSImage(systemSymbolName: "hand.tap", accessibilityDescription: "Nook")?
-            .withSymbolConfiguration(.init(pointSize: 15, weight: .medium))
-        img?.isTemplate = true
-        status.button?.image = img
+        status.button?.image = StatusIcon.make(lit: nil)
         status.button?.target = self
         status.button?.action = #selector(togglePanel)
         status.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])

@@ -189,6 +189,11 @@ final class Model: ObservableObject {
 
     func flashCorner(_ c: Corner) {
         flash = c
+        // Echo in the menu bar: the corner's dot swells, then settles.
+        if let button = (NSApp.delegate as? AppDelegate)?.status.button {
+            button.image = StatusIcon.make(lit: c)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { button.image = StatusIcon.make(lit: nil) }
+        }
         flashCount += 1
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in if self?.flash == c { self?.flash = nil } }
     }
@@ -224,6 +229,16 @@ final class Model: ObservableObject {
 // MARK: - Interaction primitives
 
 /// Press = squish, hover = gentle lift. Used by every control.
+/// Capsule outline. SwiftUI's Capsule stroke draws stray flat edges on its sides on macOS 26; this one doesn't.
+struct Pill: InsettableShape {
+    var amount: CGFloat = 0
+    func path(in rect: CGRect) -> Path {
+        let r = rect.insetBy(dx: amount, dy: amount)
+        return RoundedRectangle(cornerRadius: min(r.width, r.height) / 2, style: .circular).path(in: r)
+    }
+    func inset(by a: CGFloat) -> Pill { Pill(amount: amount + a) }
+}
+
 struct Squish: ButtonStyle {
     var scale: CGFloat = 0.95
     func makeBody(configuration: Configuration) -> some View { SquishBody(configuration: configuration, scale: scale) }
@@ -267,10 +282,17 @@ extension View {
 // MARK: - Panel (dot-matrix, monochrome, one red accent)
 
 enum N {
-    static let bg = Color(red: 0.035, green: 0.035, blue: 0.04)
+    /// A color that follows the panel's appearance (dark, light or system).
+    static func dynamic(_ dark: NSColor, _ light: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light })
+    }
+    static let ink = dynamic(.white, NSColor(white: 0.07, alpha: 1))                 // text, dots, fills
+    static let paper = dynamic(NSColor(red: 0.035, green: 0.035, blue: 0.04, alpha: 1),
+                               NSColor(red: 0.953, green: 0.949, blue: 0.937, alpha: 1)) // panel background
+    static let well = dynamic(.black, NSColor(red: 0.9, green: 0.898, blue: 0.886, alpha: 1)) // dial face
     static let red = Color(red: 0.87, green: 0.11, blue: 0.13)
-    static let dim = Color.white.opacity(0.42)
-    static let faint = Color.white.opacity(0.18)
+    static let dim = dynamic(NSColor(white: 1, alpha: 0.42), NSColor(white: 0, alpha: 0.5))
+    static let faint = dynamic(NSColor(white: 1, alpha: 0.18), NSColor(white: 0, alpha: 0.26))
     static func mono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight, design: .monospaced)
     }
@@ -279,7 +301,6 @@ enum N {
 struct PanelView: View {
     @EnvironmentObject var m: Model
     var solidBackground = false // for snapshots
-    static let shadowPad: CGFloat = 26
     static let width: CGFloat = 340
 
     enum Issue: Equatable { case noTrackpad, noAccess }
@@ -310,15 +331,10 @@ struct PanelView: View {
         .padding(.bottom, 14)
         .frame(width: Self.width)
         .background(background)
-        .overlay(Crosshairs().allowsHitTesting(false))
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.12)))
-        .shadow(color: .black.opacity(0.55), radius: 24, y: 12)
-        .scaleEffect(shown ? 1 : 0.96, anchor: .top)
-        .opacity(shown ? 1 : 0)
-        .padding(Self.shadowPad)
-        .environment(\.colorScheme, .dark)
-        .foregroundStyle(.white)
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(N.ink.opacity(0.12), lineWidth: 1))
+        .foregroundStyle(N.ink)
+        .focusEffectDisabled() // no keyboard focus rings on the chips
         .animation(Theme.spring, value: issue)
         .animation(Theme.spring, value: m.enabled)
     }
@@ -327,9 +343,8 @@ struct PanelView: View {
 
     var background: some View {
         ZStack {
-            N.bg
-            if !solidBackground { VisualEffect().opacity(0.25) }
-            DotGrid(pitch: 11, radius: 0.7, color: .white.opacity(0.07))
+            N.paper
+            DotGrid(pitch: 11, radius: 0.7, color: N.ink.opacity(0.07))
         }
     }
 
@@ -345,9 +360,12 @@ struct PanelView: View {
     }
 
     var footer: some View {
-        HStack(spacing: 6) {
-            TextButton("EDIT CONFIG ↗") { AppDelegate.editConfig() }
-            TextButton("QUIT") { NSApp.terminate(nil) }
+        HStack(spacing: 0) {
+            HStack(spacing: 4) {
+                TextButton("EDIT CONFIG ↗") { AppDelegate.editConfig() }
+                TextButton("QUIT") { NSApp.terminate(nil) }
+            }
+            .padding(.leading, -8) // hover capsules overhang; the text itself aligns with the column
             Spacer()
             CreditLink()
         }
@@ -359,18 +377,20 @@ struct CreditLink: View {
     @State private var hover = false
     var body: some View {
         Button { NSWorkspace.shared.open(URL(string: "https://github.com/jinyang-ai")!) } label: {
-            HStack(spacing: 3) {
-                Text("BUILT BY JINYANG-AI")
-                Image(systemName: "arrow.up.right").font(.system(size: 6.5, weight: .bold))
-                    .opacity(hover ? 1 : 0)
-                    .offset(x: hover ? 0 : -3)
-            }
+            Text("BUILT BY JINYANG-AI")
+                .overlay(alignment: .trailing) {
+                    // Arrow slides in outside the text, so the text stays flush right.
+                    Image(systemName: "arrow.up.right").font(.system(size: 6.5, weight: .bold))
+                        .opacity(hover ? 1 : 0)
+                        .offset(x: hover ? 10 : 6)
+                }
             .font(N.mono(8.5)).tracking(1)
-            .foregroundStyle(hover ? Color.white.opacity(0.8) : Color.white.opacity(0.22))
+            .foregroundStyle(hover ? N.ink.opacity(0.8) : N.ink.opacity(0.22))
             .animation(.easeOut(duration: 0.15), value: hover)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focusable(false)
         .onHover { hover = $0 }
         .help("github.com/jinyang-ai")
     }
@@ -403,15 +423,16 @@ struct DotGrid: View {
 struct Crosshairs: View {
     var body: some View {
         GeometryReader { g in
-            let pts = [CGPoint(x: 9, y: 9), CGPoint(x: g.size.width - 9, y: 9),
-                       CGPoint(x: 9, y: g.size.height - 9), CGPoint(x: g.size.width - 9, y: g.size.height - 9)]
+            let i: CGFloat = 11
+            let pts = [CGPoint(x: i, y: i), CGPoint(x: g.size.width - i, y: i),
+                       CGPoint(x: i, y: g.size.height - i), CGPoint(x: g.size.width - i, y: g.size.height - i)]
             Path { p in
                 for c in pts {
                     p.move(to: CGPoint(x: c.x - 3.5, y: c.y)); p.addLine(to: CGPoint(x: c.x + 3.5, y: c.y))
                     p.move(to: CGPoint(x: c.x, y: c.y - 3.5)); p.addLine(to: CGPoint(x: c.x, y: c.y + 3.5))
                 }
             }
-            .stroke(Color.white.opacity(0.28), lineWidth: 0.8)
+            .stroke(N.ink.opacity(0.28), lineWidth: 0.8)
         }
     }
 }
@@ -424,7 +445,7 @@ struct SectionHead: View {
         HStack(spacing: 8) {
             Text(index).foregroundStyle(N.faint)
             Text(title).foregroundStyle(N.dim)
-            Rectangle().fill(Color.white.opacity(0.1)).frame(height: 1)
+            Rectangle().fill(N.ink.opacity(0.1)).frame(height: 1)
             if let note { Text(note).foregroundStyle(N.faint) }
         }
         .font(N.mono(9.5, .medium))
@@ -450,15 +471,16 @@ struct PowerChip: View {
                 Text(on ? "ON" : "OFF").font(N.mono(11, .semibold)).tracking(1.5)
                     .contentTransition(.numericText())
             }
-            .foregroundStyle(hover ? Color.black : Color.white)
+            .foregroundStyle(hover ? N.paper : N.ink)
             .padding(.horizontal, 12).frame(height: 28)
-            .background(Capsule().fill(hover ? Color.white : Color.white.opacity(0.08)))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.18)))
+            .background(Capsule().fill(hover ? N.ink : N.ink.opacity(0.08)))
+            .overlay(Pill().inset(by: 0.5).stroke(N.ink.opacity(0.18), lineWidth: 1))
             .animation(Theme.snappy, value: on)
             .animation(.easeOut(duration: 0.12), value: hover)
             .contentShape(Capsule())
         }
         .buttonStyle(Squish(scale: 0.92))
+        .focusable(false)
         .onHover { hover = $0 }
         .help(on ? "Gestures are on. Click to pause." : "Gestures are paused. Click to turn on.")
     }
@@ -468,12 +490,15 @@ struct IssueStrip: View {
     let issue: PanelView.Issue
     var body: some View {
         HStack(spacing: 10) {
-            Circle().fill(N.red).frame(width: 7, height: 7)
-                .phaseAnimator([1.0, 0.3]) { v, p in v.opacity(p) } animation: { _ in .easeInOut(duration: 0.7) }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(issue == .noAccess ? "ACCESSIBILITY IS OFF" : "NO TRACKPAD FOUND").font(N.mono(10.5, .semibold)).tracking(1)
-                Text(issue == .noAccess ? "Needed for media keys, lock and shortcuts." : "Connect one. Gestures start on their own.")
-                    .font(.system(size: 11)).foregroundStyle(N.dim)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 7) {
+                    Circle().fill(N.red).frame(width: 6, height: 6)
+                        .phaseAnimator([1.0, 0.3]) { v, p in v.opacity(p) } animation: { _ in .easeInOut(duration: 0.7) }
+                    Text(issue == .noAccess ? "ACCESSIBILITY IS OFF" : "NO TRACKPAD FOUND").font(N.mono(10.5, .semibold)).tracking(1)
+                }
+                Text(issue == .noAccess ? "NEEDED FOR KEYS & LOCK" : "GESTURES START ON THEIR OWN")
+                    .font(N.mono(8.5)).tracking(1).foregroundStyle(N.dim)
+                    .padding(.leading, 13)
             }
             Spacer(minLength: 0)
             InvertButton(issue == .noAccess ? "ALLOW →" : "RETRY") {
@@ -493,12 +518,13 @@ struct InvertButton: View {
     var body: some View {
         Button(action: action) {
             Text(title).font(N.mono(10, .semibold)).tracking(1)
-                .foregroundStyle(.black)
+                .foregroundStyle(N.paper)
                 .padding(.horizontal, 11).frame(height: 24)
-                .background(Capsule().fill(Color.white))
+                .background(Capsule().fill(N.ink))
                 .contentShape(Capsule())
         }
         .buttonStyle(Squish(scale: 0.9))
+        .focusable(false)
     }
 }
 
@@ -510,12 +536,13 @@ struct TextButton: View {
     var body: some View {
         Button(action: action) {
             Text(title).font(N.mono(9.5, .medium)).tracking(1.2)
-                .foregroundStyle(hover ? Color.black : N.dim)
+                .foregroundStyle(hover ? N.paper : N.dim)
                 .padding(.horizontal, 8).frame(height: 22)
-                .background(Capsule().fill(hover ? Color.white : Color.clear))
+                .background(Capsule().fill(hover ? N.ink : Color.clear))
                 .contentShape(Capsule())
         }
         .buttonStyle(Squish(scale: 0.92))
+        .focusable(false)
         .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
     }
 }
@@ -555,8 +582,8 @@ struct Dial: View {
         let active = start != nil
         VStack(spacing: 9) {
             ZStack {
-                Circle().fill(Color.black)
-                Circle().strokeBorder(Color.white.opacity(active ? 0.5 : (hover ? 0.28 : 0.12)), lineWidth: 1)
+                Circle().fill(N.well)
+                Circle().strokeBorder(N.ink.opacity(active ? 0.5 : (hover ? 0.28 : 0.12)), lineWidth: 1)
                 TimelineView(.animation(paused: bootStart == nil)) { ctx in
                     let p = bootProgress(ctx.date)
                     let shownLevel = available ? level * p : 0
@@ -646,6 +673,7 @@ enum DotFont {
 }
 
 struct DotMatrix: View {
+    @Environment(\.colorScheme) private var scheme
     let level: Double
     let text: String
     var glow = false
@@ -653,7 +681,8 @@ struct DotMatrix: View {
     static let n = 17
 
     var body: some View {
-        Canvas { ctx, size in
+        let ink = scheme == .dark ? N.ink : Color(white: 0.07)
+        return Canvas { ctx, size in
             let n = Self.n
             let p = size.width / CGFloat(n)
             let r = p * 0.34
@@ -683,14 +712,14 @@ struct DotMatrix: View {
                     }
                 }
             }
-            ctx.fill(base, with: .color(.white.opacity(0.09)))
-            ctx.fill(fill, with: .color(.white.opacity(0.34)))
+            ctx.fill(base, with: .color(ink.opacity(scheme == .dark ? 0.09 : 0.1)))
+            ctx.fill(fill, with: .color(ink.opacity(0.34)))
             if glow {
                 var g = ctx
-                g.addFilter(.shadow(color: .white.opacity(0.8), radius: 4))
-                g.fill(digits, with: .color(.white))
+                g.addFilter(.shadow(color: ink.opacity(scheme == .dark ? 0.8 : 0.3), radius: 4))
+                g.fill(digits, with: .color(ink))
             } else {
-                ctx.fill(digits, with: .color(.white))
+                ctx.fill(digits, with: .color(ink))
             }
         }
         .aspectRatio(1, contentMode: .fit)
@@ -737,15 +766,15 @@ struct TrackpadMap: View {
         GeometryReader { g in
             let ew = max(18, g.size.width * m.config.edgeWidth)
             ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.025))
+                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(N.ink.opacity(0.025))
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 1.8, lineCap: .round, dash: [0.01, 5.5]))
+                    .strokeBorder(N.ink.opacity(0.45), style: StrokeStyle(lineWidth: 1.8, lineCap: .round, dash: [0.01, 5.5]))
                 HStack(spacing: 0) {
                     EdgeTag(edge: .left).frame(width: ew)
                     Spacer(minLength: 0)
                     EdgeTag(edge: .right).frame(width: ew)
                 }
-                .padding(3)
+                .padding(6)
                 VStack(spacing: 4) {
                     Text("DOUBLE-TAP A CORNER")
                     Text("SLIDE ALONG AN EDGE")
@@ -782,16 +811,17 @@ struct CornerTag: View {
                 Image(systemName: corner.arrow).font(.system(size: 7.5, weight: .bold)).opacity(0.6)
                 if !corner.trailing { label(info, off) }
             }
-            .foregroundStyle(hover || flashing ? Color.black : (off ? N.dim : Color.white))
+            .foregroundStyle(hover || flashing ? N.paper : (off ? N.dim : N.ink))
             .padding(.horizontal, 9).frame(height: 24)
-            .background(Capsule().fill(flashing ? N.red : (hover ? Color.white : Color.white.opacity(0.07))))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(hover || flashing ? 0 : 0.14)))
+            .background(Capsule().fill(flashing ? N.red : (hover ? N.ink : N.ink.opacity(0.07))))
+            .overlay(Pill().inset(by: 0.5).stroke(N.ink.opacity(hover || flashing ? 0 : 0.14), lineWidth: 1))
             .scaleEffect(flashing ? 1.1 : 1)
             .animation(.spring(response: 0.25, dampingFraction: 0.5), value: flashing)
             .animation(.easeOut(duration: 0.12), value: hover)
             .contentShape(Capsule())
         }
         .buttonStyle(Squish(scale: 0.9))
+        .focusable(false)
         .onHover { hover = $0 }
         .help("\(corner.title) corner · double-tap runs “\(info.name)”. Click to change.")
     }
@@ -827,20 +857,20 @@ struct EdgeTag: View {
         let off = id == "none"
         Button(action: { menu(id) }) {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color.white.opacity(hover ? 0.12 : (off ? 0 : 0.05)))
+                .fill(N.ink.opacity(hover ? 0.12 : (off ? 0 : 0.05)))
                 .overlay {
                 HStack(spacing: 5) {
                     Image(systemName: info.symbol).font(.system(size: 8, weight: .bold)).rotationEffect(.degrees(edge == .left ? 90 : -90))
                     Text(off ? "OFF" : info.name.uppercased()).font(N.mono(9, .medium)).tracking(1.2)
-                    Image(systemName: "chevron.down").font(.system(size: 6, weight: .heavy)).opacity(0.55)
                 }
-                .foregroundStyle(hover ? Color.white : (off ? N.faint : N.dim))
+                .foregroundStyle(hover ? N.ink : (off ? N.faint : N.dim))
                 .fixedSize()
                 .rotationEffect(.degrees(edge == .left ? -90 : 90))
                 }
                 .contentShape(Rectangle())
         }
         .buttonStyle(Squish(scale: 0.97))
+        .focusable(false)
         .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
         .help("\(edge == .left ? "Left" : "Right") edge · slide one finger for \(info.name.lowercased()). Click to change.")
     }
@@ -862,6 +892,12 @@ struct SettingsSection: View {
     @EnvironmentObject var m: Model
     var body: some View {
         VStack(spacing: 0) {
+            row("APPEARANCE") {
+                Segmented(options: [("system", "AUTO"), ("light", "LIGHT"), ("dark", "DARK")], selected: m.config.appearance) { v in
+                    m.update { $0.appearance = v }
+                    (NSApp.delegate as? AppDelegate)?.panel?.applyAppearance()
+                }
+            }
             row("SLIDE SPEED") {
                 DotSlider(value: m.config.sensitivity, range: 0.5...3, step: 0.25) { v in m.update { $0.sensitivity = v } }
                 value(String(format: "%.2g×", m.config.sensitivity))
@@ -895,7 +931,7 @@ struct SettingsSection: View {
 
 struct DottedRule: View {
     var body: some View {
-        Line().stroke(Color.white.opacity(0.16), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [0.01, 4]))
+        Line().stroke(N.ink.opacity(0.16), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [0.01, 4]))
             .frame(height: 1)
     }
     struct Line: Shape {
@@ -924,9 +960,9 @@ struct DotSlider: View {
                     let on = i <= idx
                     let head = i == idx
                     Circle()
-                        .fill(on ? Color.white : Color.white.opacity(0.18))
+                        .fill(on ? N.ink : N.ink.opacity(0.18))
                         .frame(width: head ? (dragging ? 9 : 7) : (hover ? 5 : 4.5), height: head ? (dragging ? 9 : 7) : (hover ? 5 : 4.5))
-                        .shadow(color: .white.opacity(head && dragging ? 0.7 : 0), radius: 4)
+                        .shadow(color: N.ink.opacity(head && dragging ? 0.7 : 0), radius: 4)
                         .frame(width: pitch, height: g.size.height)
                 }
             }
@@ -964,12 +1000,12 @@ private struct DotSwitchStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed
         HStack(spacing: 6) {
-            Text(on ? "ON" : "OFF").font(N.mono(9.5, .semibold)).tracking(1).foregroundStyle(on ? Color.white : N.dim)
+            Text(on ? "ON" : "OFF").font(N.mono(9.5, .semibold)).tracking(1).foregroundStyle(on ? N.ink : N.dim)
                 .frame(width: 26, alignment: .trailing)
             ZStack(alignment: on ? .trailing : .leading) {
-                Capsule().fill(on ? Color.white : Color.clear)
-                Capsule().strokeBorder(Color.white.opacity(on ? 0 : 0.35), lineWidth: 1)
-                Capsule().fill(on ? Color.black : Color.white.opacity(0.6))
+                Capsule().fill(on ? N.ink : Color.clear)
+                Pill().inset(by: 0.5).stroke(N.ink.opacity(on ? 0 : 0.35), lineWidth: 1)
+                Capsule().fill(on ? N.paper : N.ink.opacity(0.6))
                     .frame(width: pressed ? 15 : 10, height: 10)
                     .padding(4)
             }
@@ -978,6 +1014,36 @@ private struct DotSwitchStyle: ButtonStyle {
         .animation(.spring(response: 0.28, dampingFraction: 0.65), value: on)
         .animation(Theme.snappy, value: pressed)
         .contentShape(Rectangle())
+    }
+}
+
+/// Mono segmented control; the selected pill slides between options.
+struct Segmented: View {
+    let options: [(String, String)]
+    let selected: String
+    let onSelect: (String) -> Void
+    @Namespace private var ns
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(options, id: \.0) { id, label in
+                let on = id == selected
+                Button { if !on { Haptic.tick(); onSelect(id) } } label: {
+                    Text(label).font(N.mono(9, .semibold)).tracking(1)
+                        .foregroundStyle(on ? N.paper : N.dim)
+                        .padding(.horizontal, 9).frame(height: 22)
+                        .background {
+                            if on { Capsule().fill(N.ink).matchedGeometryEffect(id: "pill", in: ns) }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(Squish(scale: 0.92))
+        .focusable(false)
+            }
+        }
+        .padding(2)
+        .overlay(Pill().inset(by: 0.5).stroke(N.ink.opacity(0.18), lineWidth: 1))
+        .animation(.spring(response: 0.3, dampingFraction: 0.75), value: selected)
     }
 }
 
@@ -1009,29 +1075,52 @@ final class PanelController {
         panel = KeyPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = false // drawn by SwiftUI so it animates with the panel
+        panel.hasShadow = true // native shadow, traced from the panel's rounded shape
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         host = NSHostingView(rootView: AnyView(PanelView().environmentObject(Model.shared)))
         panel.contentView = host
     }
 
-    var isOpen: Bool { panel.isVisible && Model.shared.panelShown }
+    var isOpen: Bool { panel.isVisible && panel.alphaValue > 0.5 }
+
+    /// Dark, light, or follow the system (default).
+    func applyAppearance() {
+        let a: NSAppearance? = switch Settings.config.appearance {
+        case "dark": NSAppearance(named: .darkAqua)
+        case "light": NSAppearance(named: .aqua)
+        default: nil
+        }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.25
+            panel.appearance = a
+        }
+        panel.invalidateShadow()
+    }
 
     func toggle(from button: NSStatusBarButton) { isOpen ? close() : open(from: button) }
 
     func open(from button: NSStatusBarButton) {
         closing?.cancel()
         Model.shared.refresh()
+        applyAppearance()
         let size = host.fittingSize
-        let pad = PanelView.shadowPad
         guard let bw = button.window else { return }
         let b = bw.convertToScreen(button.convert(button.bounds, to: nil))
         let screen = bw.screen?.visibleFrame ?? NSScreen.main!.visibleFrame
-        let x = min(max(b.midX - size.width / 2, screen.minX + 8 - pad), screen.maxX - size.width + pad - 8)
-        panel.setFrame(NSRect(x: x, y: b.minY - size.height + pad - 6, width: size.width, height: size.height), display: true)
+        let x = (min(max(b.midX - size.width / 2, screen.minX + 8), screen.maxX - size.width - 8)).rounded()
+        let frame = NSRect(x: x, y: (b.minY - size.height - 6).rounded(), width: size.width, height: size.height)
+        panel.setFrame(frame.offsetBy(dx: 0, dy: 6), display: true)
+        panel.alphaValue = 0
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
+        panel.invalidateShadow()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.2
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1)
+            panel.animator().alphaValue = 1
+            panel.animator().setFrame(frame, display: true) // settles down 6pt as it fades in
+        }
         DispatchQueue.main.async { withAnimation(Theme.spring) { Model.shared.panelShown = true } }
 
         monitors.forEach { NSEvent.removeMonitor($0) }
@@ -1050,13 +1139,17 @@ final class PanelController {
         monitors.forEach { NSEvent.removeMonitor($0) }
         monitors = []
         timer?.invalidate(); timer = nil
-        withAnimation(.easeIn(duration: 0.14)) {
-            Model.shared.panelShown = false
-            Model.shared.editingCorners = false
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.14
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            panel.animator().alphaValue = 0
         }
-        let work = DispatchWorkItem { [weak self] in self?.panel.orderOut(nil) }
+        let work = DispatchWorkItem { [weak self] in
+            self?.panel.orderOut(nil)
+            Model.shared.panelShown = false // resets the entrance animations for next time
+        }
         closing = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: work)
     }
 }
 

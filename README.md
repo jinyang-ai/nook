@@ -15,7 +15,19 @@ Click the menu bar icon for the panel: two dot-matrix dials for brightness and v
 
 ## Install
 
-Needs macOS 14+ and the Xcode command line tools (`xcode-select --install`).
+Open Terminal (⌘ Space, type Terminal, Return) and paste:
+
+```bash
+curl -fsSL https://trynook.abhishekj.xyz/install.sh | bash
+```
+
+It downloads the latest release, puts Nook in Applications and opens it ([the script](docs/install.sh)). Then click **ALLOW** in Nook's panel and switch **Nook** on in System Settings → Privacy & Security → **Accessibility** (needed for key actions and to keep the cursor still while you slide). Needs macOS 14+.
+
+Why Terminal? Nook is a small free project, so it isn't notarized: that needs Apple's $99 a year developer program. A copy downloaded in a browser is blocked by macOS until you run `xattr -dr com.apple.quarantine /Applications/Nook.app`; the command above skips that.
+
+### Build it yourself
+
+Needs the Xcode command line tools (`xcode-select --install`).
 
 ```bash
 git clone https://github.com/jinyang-ai/nook.git
@@ -24,9 +36,7 @@ cd nook
 ./build.sh install    # builds, copies to ~/Applications and launches
 ```
 
-Then allow **Nook** in System Settings → Privacy & Security → **Accessibility** (needed for key actions and to keep the cursor still while you slide). Turn on **Open at login** in the panel.
-
-Prefer a download? Grab the zip from [Releases](https://github.com/jinyang-ai/nook/releases), move the app to Applications, then run `xattr -dr com.apple.quarantine /Applications/Nook.app` once (the app isn't notarized).
+A copy you build yourself doesn't update itself; the panel shows a link when a new release is out.
 
 ## Configure
 

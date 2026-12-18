@@ -300,27 +300,7 @@ h1 em::after { content: ""; position: absolute; left: 1%; right: 1%; bottom: -.0
 .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px; margin-bottom: clamp(16px, 3svh, 30px); }
 h2 { font: 500 clamp(32px, min(4.2vw, 6.4svh), 54px) / 1 var(--serif); letter-spacing: -.03em; }
 .head p { max-width: 640px; margin-top: 12px; font-size: 15px; line-height: 1.45; color: var(--mut); }
-.modes { flex: none; display: flex; gap: 4px; padding: 4px; border-radius: 16px; background: var(--soft); }
-.modes button { height: 40px; padding: 0 16px; border-radius: 12px; font-size: 15px; font-weight: 600; letter-spacing: -.01em; color: var(--mut); transition: color .15s, background .15s; }
-.modes button:hover { color: var(--ink); }
-.modes button[aria-selected="true"] { background: var(--ink); color: var(--bg); }
-.modes button:focus-visible, .prompt button:focus-visible, .agentlink:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
-.swap, .kicks { display: grid; }
-.swap > *, .kicks > * { grid-area: 1 / 1; transition: opacity .18s ease; }
-.swap > .off, .kicks > .off { visibility: hidden; opacity: 0; pointer-events: none; }
-.agentbox { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: 14px; }
-.prompt { position: relative; display: flex; flex-direction: column; gap: 16px; background: var(--ink); color: var(--bg); border-radius: 24px; padding: 18px 20px; }
-.prompt .lab { font: 500 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: color-mix(in srgb, var(--bg) 52%, transparent); padding-right: 120px; }
-.prompt pre { flex: 1; font: 11.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.prompt button { position: absolute; top: 10px; right: 10px; font: 700 12.5px var(--sans); background: var(--bg); color: var(--ink); border-radius: 9px; padding: 6px 11px; transition: transform .12s; }
-.prompt button:active { transform: scale(.93); }
-.you { display: flex; flex-direction: column; background: var(--card); border-radius: 24px; padding: 20px; }
-.you .n { font: 500 30px/1 var(--serif); letter-spacing: -.02em; color: var(--red); }
-.you h3 { font-size: 19px; font-weight: 700; letter-spacing: -.02em; margin: 18px 0 5px; }
-.you p { font-size: 14.5px; line-height: 1.4; color: var(--mut); margin-bottom: 16px; }
-.agentlink { align-self: flex-start; margin-top: -8px; font-size: 14.5px; color: var(--mut); text-underline-offset: 3px; transition: color .15s; }
-.agentlink:hover { color: var(--ink); }
-.steps { list-style: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr); gap: 14px; }
+.steps { list-style: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.6fr) minmax(0, 1fr); gap: 14px; }
 .steps li { position: relative; background: var(--card); border-radius: 24px; padding: 20px; cursor: pointer;
             display: flex; flex-direction: column; transition: transform .25s cubic-bezier(.3, 1.4, .5, 1), background .2s, opacity .2s; }
 .steps li:hover { transform: translateY(-2px); }
@@ -336,9 +316,10 @@ h2 { font: 500 clamp(32px, min(4.2vw, 6.4svh), 54px) / 1 var(--serif); letter-sp
 .code { margin-top: auto; min-height: 46px; display: flex; align-items: center; gap: 6px; background: var(--ink); color: var(--bg); border-radius: 12px; padding: 6px 6px 6px 12px; font: 11.5px var(--mono); cursor: default; }
 .code.lite { background: var(--soft); color: var(--ink); letter-spacing: .02em; }
 .code.lite b { font-weight: 500; color: var(--mut); padding: 0 2px; }
-.code code { flex: 1; min-width: 0; line-height: 1.45; padding: 2px 0; }
+.code code { flex: 1; min-width: 0; line-height: 1.45; padding: 2px 0; overflow-wrap: anywhere; }
 .code button { flex: none; font: 700 12px var(--sans); background: var(--bg); color: var(--ink); border-radius: 8px; padding: 6px 10px; transition: transform .12s; }
 .code button:active { transform: scale(.93); }
+.code button:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
 .feats { list-style: none; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 28px 14px; }
 .feats li { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; text-align: left; font-size: 15px; font-weight: 650; letter-spacing: -.015em; line-height: 1.15; }
 .feats svg { width: 34px; height: 34px; }
@@ -349,13 +330,20 @@ footer a:hover { color: var(--ink); }
 footer span:last-child { display: flex; gap: 20px; }
 
 @media (max-width: 1060px) { .pad { left: calc(50% - 60px); } }
+@media (min-width: 761px) and (max-width: 1060px) {
+  /* The command needs one line: steps 1 and 2 share a row, step 3 becomes a strip under them. */
+  .steps { grid-template-columns: minmax(0, 1fr) minmax(0, 2.3fr); }
+  .steps li:last-child { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 0 16px; padding: 14px 56px 14px 20px; }
+  .steps li:last-child h3, .steps li:last-child p { margin: 0; }
+  .steps li:last-child .code { margin: 0 0 0 auto; min-height: 36px; padding-right: 12px; }
+  .steps li:last-child .tick { top: 50%; margin-top: -11px; }
+}
+@media (min-width: 761px) and (max-width: 820px) { #cmd { font-size: 10.5px; } }
 @media (max-width: 980px) {
   .player { display: none; }
-  .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .two > .wrap { gap: 28px; padding-top: 16px; padding-bottom: 16px; }
   .feats li { font-size: 14px; }
   .head { align-items: flex-start; gap: 20px; }
-  .agentbox { grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr); }
 }
 @media (max-width: 900px) {
   .pwrap, .micon { display: none; }
@@ -377,7 +365,11 @@ footer span:last-child { display: flex; gap: 20px; }
   .btn .tagp { display: none; }
   .sub { font-size: 15px; }
   .sub br { display: none; }
-  .stage { border-radius: 26px; min-height: 350px; }
+  /* Phones: the demo doesn't fit, so the page is the headline and the install steps. */
+  .stage { display: none; }
+  body { display: flex; flex-direction: column; min-height: 100svh; }
+  .one { min-height: 0; }
+  .two { flex: 1 0 auto; min-height: 0; margin-top: 0; padding-top: 0; }
   .menubar { padding: 0 14px; }
   .menubar .hide { display: none; }
   .notch, .hud { zoom: .86; }
@@ -385,17 +377,7 @@ footer span:last-child { display: flex; gap: 20px; }
   .pad { height: auto; width: min(90%, 330px, calc((100svh - 420px) * 1.6)); }
   .two > .wrap { justify-content: flex-start; gap: 18px; padding-top: 14px; }
   .head { flex-direction: column; margin-bottom: 12px; gap: 10px; }
-  .head p { display: none; }
-  .modes button { height: 34px; padding: 0 13px; font-size: 14px; border-radius: 11px; }
-  .modes { border-radius: 14px; }
-  .agentbox { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .prompt { min-height: 0; border-radius: 18px; padding: 14px 16px 16px; }
-  .prompt pre { font-size: 11px; max-height: 170px; overflow: auto; }
-  .you { border-radius: 18px; padding: 13px 16px; }
-  .you .n { display: none; }
-  .you h3 { margin: 0 0 2px; font-size: 16.5px; }
-  .you p { font-size: 13.5px; margin-bottom: 0; }
-  .agentlink { font-size: 13.5px; margin-top: -6px; }
+  .head p { margin-top: 6px; font-size: 13.5px; }
   .steps { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .steps li { min-height: 0; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 12px; padding: 13px 48px 13px 16px; border-radius: 18px; }
   .steps .n { font-size: 20px; margin: 0; width: 16px; }
@@ -424,16 +406,15 @@ footer span:last-child { display: flex; gap: 20px; }
 <nav>
   <div class="wrap">
     <a class="brand" href="#"><img src="icon-512.png" alt=""><span>Nook</span></a>
-    <a class="btn ghost" href="#install">Install</a>
     <a class="btn ghost" href="https://github.com/jinyang-ai/nook">GitHub</a>
     <div class="themes" id="themes" role="group" aria-label="Theme">
       <button data-t="sys" aria-pressed="true" aria-label="Match system" title="Match system"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 2.4a5.6 5.6 0 0 1 0 11.2z" fill="currentColor"/></svg></button>
       <button data-t="light" aria-pressed="false" aria-label="Light" title="Light"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="2.9"/><path d="M8 1.3v1.5M8 13.2v1.5M1.3 8h1.5M13.2 8h1.5M3.3 3.3l1 1M11.7 11.7l1 1M3.3 12.7l1-1M11.7 4.3l1-1"/></svg></button>
       <button data-t="dark" aria-pressed="false" aria-label="Dark" title="Dark"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M13.6 9.4a5.9 5.9 0 0 1-7-7 5.9 5.9 0 1 0 7 7z"/></svg></button>
     </div>
-    <a class="btn soft" data-dl href="https://github.com/jinyang-ai/nook/releases/latest/download/Nook.zip">
+    <a class="btn soft" data-install href="#install">
       <svg viewBox="0 0 16 16" fill="currentColor"><path d="M11.2 8.5c0-1.6 1.3-2.3 1.3-2.4-.7-1-1.8-1.2-2.2-1.2-.9-.1-1.8.6-2.3.6-.5 0-1.2-.5-2-.5-1 0-2 .6-2.5 1.6-1.1 1.9-.3 4.6.8 6.1.5.7 1.1 1.6 1.9 1.5.8 0 1-.5 2-.5.9 0 1.2.5 2 .5s1.3-.8 1.8-1.5c.6-.8.8-1.6.8-1.7 0 0-1.6-.6-1.6-2.5zM9.7 3.9c.4-.5.7-1.2.6-1.9-.6 0-1.3.4-1.8.9-.4.4-.7 1.1-.6 1.8.7.1 1.4-.3 1.8-.8z"/></svg>
-      Download
+      Install
     </a>
   </div>
 </nav>
@@ -445,13 +426,12 @@ footer span:last-child { display: flex; gap: 20px; }
     <div class="actions">
       <p class="sub"><b>Double-tap a corner</b> to mute, play or lock. <br><b>Slide an edge</b> for volume and brightness.</p>
       <div class="btns">
-      <a class="btn dark" data-dl href="https://github.com/jinyang-ai/nook/releases/latest/download/Nook.zip">
+      <a class="btn dark" data-install href="#install">
         <svg viewBox="0 0 16 16" fill="currentColor"><path d="M11.2 8.5c0-1.6 1.3-2.3 1.3-2.4-.7-1-1.8-1.2-2.2-1.2-.9-.1-1.8.6-2.3.6-.5 0-1.2-.5-2-.5-1 0-2 .6-2.5 1.6-1.1 1.9-.3 4.6.8 6.1.5.7 1.1 1.6 1.9 1.5.8 0 1-.5 2-.5.9 0 1.2.5 2 .5s1.3-.8 1.8-1.5c.6-.8.8-1.6.8-1.7 0 0-1.6-.6-1.6-2.5zM9.7 3.9c.4-.5.7-1.2.6-1.9-.6 0-1.3.4-1.8.9-.4.4-.7 1.1-.6 1.8.7.1 1.4-.3 1.8-.8z"/></svg>
-        Download for Mac
+        Install on Mac
       </a>
       <a class="btn soft" href="https://github.com/jinyang-ai/nook">Open source <span class="tagp">Free</span></a>
       </div>
-      <a class="agentlink" data-agent href="#agent">or ask your agent to install it</a>
     </div>
     </div>
 
@@ -538,40 +518,17 @@ footer span:last-child { display: flex; gap: 20px; }
       <div class="head">
         <div>
           <h2 id="h2">Installed in a minute.</h2>
-          <p class="kicks"><span id="kick">Nook isn't on the App Store yet, so there's one line to paste. Tick steps off as you go.</span><span id="kick2" class="off">One prompt. Your agent downloads, installs and opens Nook.</span></p>
-        </div>
-        <div class="modes" role="tablist" aria-label="How to install">
-          <button role="tab" id="m-hand" aria-selected="true" aria-controls="steps">DIY</button>
-          <button role="tab" id="m-agent" aria-selected="false" aria-controls="agentbox">With your agent</button>
+          <p id="kick">Nook is a small free project, so we haven't paid Apple the $99 a year to publish it the usual way. One line in Terminal installs it instead.</p>
         </div>
       </div>
-      <div class="swap">
       <ol class="steps" id="steps">
-        <li><span class="n">1</span><h3>Download</h3><p><a data-dl href="https://github.com/jinyang-ai/nook/releases/latest/download/Nook.zip">Nook.zip</a>, then open it.</p>
-          <div class="code lite"><code>1 MB <b>·</b> macOS 14+</code></div></li>
-        <li><span class="n">2</span><h3>Move it</h3><p>Drag Nook into Applications.</p>
-          <div class="code lite"><code>Nook <b>→</b> Applications</code></div></li>
-        <li><span class="n">3</span><h3>Paste one line</h3><p>In Terminal, so macOS lets it open.</p>
-          <div class="code"><code id="cmd">xattr -dr com.apple.quarantine /Applications/Nook.app</code><button id="copy">Copy</button></div></li>
-        <li><span class="n">4</span><h3>Open Nook</h3><p>Its panel drops down and sets you up.</p>
+        <li><span class="n">1</span><h3>Open Terminal</h3><p>Press ⌘ Space, type Terminal, press Return.</p>
+          <div class="code lite"><code>Built in <b>·</b> macOS 14+</code></div></li>
+        <li><span class="n">2</span><h3>Paste this line</h3><p>Then press Return. It downloads Nook, puts it in Applications and opens it. <a href="https://github.com/jinyang-ai/nook/blob/main/docs/install.sh">Read the script</a>.</p>
+          <div class="code"><code id="cmd">curl -fsSL https://trynook.abhishekj.xyz/install.sh | bash</code><button id="copy">Copy</button></div></li>
+        <li><span class="n">3</span><h3>Set up Nook</h3><p>Its panel drops down and sets you up.</p>
           <div class="code lite"><code>Allow <b>·</b> Tap <b>·</b> Slide</code></div></li>
       </ol>
-      <div class="agentbox off" id="agentbox" role="tabpanel" aria-labelledby="m-agent">
-        <div class="prompt">
-          <span class="lab">Paste into Claude Code, Codex or Cursor</span>
-          <pre id="prompt">Install Nook (github.com/jinyang-ai/nook), a free open-source Mac trackpad app, on this Mac. Run:
-1. curl -L -o /tmp/Nook.zip https://github.com/jinyang-ai/nook/releases/latest/download/Nook.zip
-2. ditto -x -k /tmp/Nook.zip /tmp/nook   # not unzip: it breaks the app's signature
-3. Quit Nook if it is running. Move /tmp/nook/Nook.app into /Applications, replacing any old copy.
-4. xattr -dr com.apple.quarantine /Applications/Nook.app
-5. open /Applications/Nook.app
-Then tell me to click ALLOW in Nook's panel and switch Nook on in System Settings &gt;
-Privacy &amp; Security &gt; Accessibility. I have to do that part myself.</pre>
-          <button id="copyp">Copy prompt</button>
-        </div>
-        <div class="you"><span class="n">+</span><h3>Then you</h3><p>Two clicks no agent can do for you.</p><div class="code lite"><code>Allow <b>·</b> Switch on</code></div></div>
-      </div>
-      </div>
     </div>
     <ul class="feats" id="feats"></ul>
   </div>
@@ -991,56 +948,32 @@ $("feats").innerHTML = [
   ["wrist", "Wrist<br> rejection"], ["typing", "Typing<br> guard"], ["menubar", "Menu bar<br> only"], ["feather", "Tiny and<br> native"],
 ].map(([g, t]) => `<li>${dotSVG(MARK[g])}<span>${t}</span></li>`).join("");
 
-// ---------- After the download starts: say what happens next ----------
+// ---------- Install: three steps to tick off ----------
 const steps = [...$("steps").children];
 steps.forEach(li => li.insertAdjacentHTML("beforeend", '<span class="tick"><svg viewBox="0 0 12 12"><path d="M2 6.5l2.8 2.8L10 3.5" fill="none" stroke="var(--bg)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>'));
 function markSteps() { const i = steps.findIndex(s => !s.classList.contains("done")); steps.forEach((s, j) => s.classList.toggle("now", j === i)); return i; }
+const KICK = $("kick").textContent;
 function stepsChanged() {
   const left = steps.filter(s => !s.classList.contains("done")).length;
-  if (markSteps() === -1) { $("h2").textContent = "You're set."; setKick("Go double-tap a corner."); }
-  else if (left < 4) $("h2").textContent = ["", "One step left.", "Two steps left.", "Three steps left."][left];
-  else $("h2").textContent = "Installed in a minute.";
-}
-// ---------- By hand, or hand it to an agent ----------
-// Both sides sit in the same grid cell, so switching changes things in place and nothing below moves.
-function setKick(t) { $("kick").textContent = t; }
-function setMode(m) {
-  const agent = m === "agent";
-  $("steps").classList.toggle("off", agent); $("agentbox").classList.toggle("off", !agent);
-  $("kick").classList.toggle("off", agent); $("kick2").classList.toggle("off", !agent);
-  $("m-hand").setAttribute("aria-selected", !agent); $("m-agent").setAttribute("aria-selected", agent);
-  if (agent) $("h2").textContent = "Or let your agent do it."; else stepsChanged();
+  markSteps();
+  $("h2").textContent = ["You're set.", "One step left.", "Two steps left.", "Installed in a minute."][left];
+  $("kick").textContent = left ? KICK : "Go double-tap a corner.";
 }
 function toInstall() {
   const y = $("install").getBoundingClientRect().top + scrollY;
   try { scrollTo({ top: y, behavior: "smooth" }); } catch { scrollTo(0, y); }
 }
-$("m-hand").addEventListener("click", () => setMode("hand"));
-$("m-agent").addEventListener("click", () => setMode("agent"));
-document.querySelectorAll("[data-agent]").forEach(a => a.addEventListener("click", e => {
-  e.preventDefault(); setMode("agent"); history.replaceState(null, "", "#agent"); toInstall();
-}));
+document.querySelectorAll("[data-install]").forEach(a => a.addEventListener("click", e => { e.preventDefault(); toInstall(); }));
 // Says "Copied" only once the browser has taken it; if it refuses, the text is selected so ⌘C does the job.
 function copyFrom(src, btn, label) {
   const say = t => { btn.textContent = t; setTimeout(() => (btn.textContent = label), 1600); };
   const fallback = () => { const r = document.createRange(); r.selectNodeContents(src); const g = getSelection(); g.removeAllRanges(); g.addRange(r); say("Press ⌘C"); };
   try { navigator.clipboard.writeText(src.textContent).then(() => say("Copied"), fallback); } catch (err) { fallback(); }
 }
-$("copyp").addEventListener("click", e => copyFrom($("prompt"), e.target, "Copy prompt"));
 markSteps();
-function fromHash() { if (location.hash === "#agent") { setMode("agent"); requestAnimationFrame(() => scrollTo(0, $("install").getBoundingClientRect().top + scrollY)); } }
-fromHash(); addEventListener("hashchange", fromHash);
 steps.forEach(li => li.addEventListener("click", e => {
   if (e.target.closest("a, .code")) return;
   li.classList.toggle("done"); stepsChanged();
-}));
-document.querySelectorAll("[data-dl]").forEach(a => a.addEventListener("click", () => {
-  setTimeout(() => {
-    setMode("hand");
-    steps[0].classList.add("done"); stepsChanged();
-    setKick("Nook.zip is downloading. Tick the rest off as you go.");
-    toInstall();
-  }, 350);
 }));
 $("copy").addEventListener("click", e => copyFrom($("cmd"), e.target, "Copy"));
 

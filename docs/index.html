@@ -228,6 +228,19 @@ h1 i { font-style: normal; color: var(--red); }
 .finger.press { transform: scale(.86); }
 .ripple { position: absolute; width: 60px; height: 60px; margin: -30px 0 0 -30px; border-radius: 50%; border: 1.5px solid rgb(var(--f)); pointer-events: none; animation: ripple .5s ease-out forwards; }
 @keyframes ripple { from { transform: scale(.3); opacity: .6; } to { transform: scale(1.2); opacity: 0; } }
+/* A pencilled note on the trackpad: an arrow into one corner and what two taps there do. One at a time, in order. */
+.note { position: absolute; display: flex; align-items: center; gap: 3px; pointer-events: none; color: rgba(var(--f), .86);
+        transform: scale(var(--padk, 1)); transition: opacity .25s; }
+.note.out { opacity: 0; } .note[hidden] { display: none; }
+.note svg { width: 60px; height: 40px; flex: none; overflow: visible; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.note p { margin: 0; text-align: center; white-space: nowrap; transform: rotate(-3deg);
+          font: 700 19px/1.12 "Bradley Hand", "Segoe Print", "Comic Sans MS", cursive; letter-spacing: .01em; }
+.note[data-c="tl"] { left: 23%; top: 5%; transform-origin: 0 0; }
+.note[data-c="tr"] { right: 23%; top: 5%; transform-origin: 100% 0; flex-direction: row-reverse; }
+.note[data-c="bl"] { left: 23%; bottom: 5%; transform-origin: 0 100%; }
+.note[data-c="br"] { right: 30%; bottom: 5%; transform-origin: 100% 100%; flex-direction: row-reverse; }
+.note[data-c="tr"] svg { transform: scaleX(-1); } .note[data-c="bl"] svg { transform: scaleY(-1); } .note[data-c="br"] svg { transform: scale(-1); }
+.note[data-c="tr"] p, .note[data-c="bl"] p { transform: rotate(3deg); }
 .hint { position: absolute; left: 0; right: 0; bottom: 16px; text-align: center; font-size: 13px; color: rgba(var(--f),.55); z-index: 4; pointer-events: none; }
 .hint b { color: rgb(var(--f)); font-weight: 600; }
 
@@ -481,7 +494,7 @@ footer span:last-child { display: flex; gap: 20px; }
           <button class="micon open" id="micon" aria-label="Open the Nook panel"><svg id="menuicon" viewBox="0 0 20 16"></svg></button>
           <span id="clock">Thu 9:41</span>
         </div>
-        <div class="player glass playing" id="player">
+        <div class="player glass" id="player">
           <div class="artbox"></div>
           <div class="t"><b>Delilah (pull me out of this)</b><span id="ptxt">Fred again..</span></div>
           <div class="eq" id="eq"><i></i><i></i><i></i><i></i></div>
@@ -536,11 +549,15 @@ footer span:last-child { display: flex; gap: 20px; }
         <div class="zone c tl" data-c="tl"><span>Play</span></div>
         <div class="zone c tr" data-c="tr"><span>Mute</span></div>
         <div class="zone c bl" data-c="bl"><span>Lock</span></div>
-        <div class="zone c br" data-c="br"><span>Shot</span></div>
+        <div class="zone c br" data-c="br"><span>Screenshot</span></div>
         <div class="zone e l" data-e="l"></div>
         <div class="zone e r" data-e="r"></div>
         <span class="padlab l">Brightness</span><span class="padlab r">Volume</span>
         <div class="finger" id="finger"></div>
+        <div class="note" id="note" data-c="tl" aria-hidden="true">
+          <svg viewBox="0 0 60 40"><path d="M57 28C46 6 22 4 5 18"/><path d="M5 18l11.8-2.3M5 18l4.6-11.1"/></svg>
+          <p>tap here twice<br><span id="notewhat">to play</span></p>
+        </div>
       </div>
       <div class="hint" id="hint">Try it: <b>double-tap a corner</b> or <b>drag an edge</b></div>
       <div class="lockveil" id="lockveil"><b id="locktime">9:41</b><span>Locked</span></div>
@@ -579,7 +596,7 @@ footer span:last-child { display: flex; gap: 20px; }
 <script>
 const $ = id => document.getElementById(id);
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
-const S = { vol: .45, bri: .8, muted: false, playing: true, on: true, haptics: true, panel: true };
+const S = { vol: .45, bri: .8, muted: false, playing: false, on: true, haptics: true, panel: true };
 let touched = false; // browsers refuse to vibrate before the visitor's first touch
 function buzz(ms) { if (touched && S.haptics && navigator.vibrate) navigator.vibrate(ms); }
 const stage = $("stage");
@@ -753,12 +770,12 @@ function screenFx() {
   syncSong();
   const h = song ? heard : S; // the card is the real player: it shows what you hear
   eq.style.transform = `scaleY(${h.muted ? .12 : .25 + .75 * h.vol})`;
-  player.classList.toggle("playing", h.playing && (songOn || !song));
-  $("ptxt").textContent = ARTIST + " · " + (song && !songOn ? "Click for sound" : h.muted ? "Muted" : (h.playing ? "Playing" : "Paused"));
+  player.classList.toggle("playing", h.playing);
+  $("ptxt").textContent = ARTIST + " · " + (h.muted ? "Muted" : (h.playing ? "Playing" : "Paused"));
 }
 
 // ---------- Music: the card is a real player, so the corners and the volume edge change what you hear ----------
-// Browsers only let sound start after a click, a tap or a key, so it starts on arrival where allowed and on the first one otherwise.
+// It starts paused: the visitor's own double-tap on the play corner starts it (browsers only allow sound after a real gesture).
 // Only a visitor's own gestures reach the music: the ghost demo moves the dials, never the sound.
 function syncSong() {
   if (!song) return;
@@ -768,15 +785,38 @@ function syncSong() {
   if (heard.playing && song.paused) song.play().catch(() => {});
   if (!heard.playing && !song.paused) song.pause();
 }
-function startSong() {
+function startSong() { // the first real click or key unlocks the player, silently
   if (!song || songOn || songTrying) return;
-  songTrying = true;
+  songTrying = true; song.muted = true;
   song.play().then(() => {
-    songOn = true; songTrying = false;
+    song.pause(); song.muted = false; songOn = true; songTrying = false;
     ["pointerdown", "keydown"].forEach(ev => removeEventListener(ev, startSong, true));
-    screenFx();
-  }).catch(() => { songTrying = false; });
+    syncSong();
+  }).catch(() => { song.muted = false; songTrying = false; });
 }
+
+// ---------- The pencilled note: one corner at a time, moving on once the visitor has done it ----------
+const note = $("note");
+const TOUR = [
+  { c: "tl", say: "to play", ok: h => h.playing },
+  { c: "tr", say: "to mute", ok: h => h.muted },
+  { c: "tr", say: "to unmute", ok: h => !h.muted },
+  { c: "br", say: "for a screenshot" },
+  { c: "bl", say: "to lock the screen" },
+];
+let tourAt = 0, tourBusy = false;
+function tourShow() {
+  const t = TOUR[tourAt];
+  note.hidden = !t;
+  if (t) { note.dataset.c = t.c; $("notewhat").textContent = t.say; }
+}
+function tourTapped(z) { // called after a corner fired
+  const t = TOUR[tourAt];
+  if (demoOn || tourBusy || !t || t.c !== z || (t.ok && !t.ok(song ? heard : S))) return;
+  tourBusy = true; note.classList.add("out");
+  setTimeout(() => { tourAt++; tourBusy = false; tourShow(); note.classList.remove("out"); }, 500);
+}
+new ResizeObserver(() => pad.style.setProperty("--padk", (pad.offsetHeight / 250).toFixed(3))).observe($("pad"));
 function detent(from, to) { // a click through the trackpad at every 10%, a firm knock at the ends
   if (Math.floor(from * 10) !== Math.floor(to * 10)) buzz(6);
   if ((to >= 1 && from < 1) || (to <= 0 && from > 0)) { buzz(22); hudBump(); }
@@ -801,7 +841,7 @@ function fire(z) {
   zones[z].classList.add("fire"); setTimeout(() => zones[z].classList.remove("fire"), 600);
   const tag = np.querySelector(`.tag[data-c="${z}"]`); tag.classList.add("flash"); setTimeout(() => tag.classList.remove("flash"), 700);
   menuicon.innerHTML = menuIcon(z); setTimeout(() => (menuicon.innerHTML = menuIcon()), 600);
-  actions[z](); screenFx(); renderPanel();
+  actions[z](); screenFx(); renderPanel(); tourTapped(z);
 }
 
 // ---------- The trackpad ----------
@@ -1135,7 +1175,8 @@ function layout() { fitPanel(); drawWall(); }
 applyPage(root.dataset.pref || "sys");
 layout(); addEventListener("resize", layout);
 screenFx(); renderPanel();
-if (song) { startSong(); ["pointerdown", "keydown"].forEach(ev => addEventListener(ev, startSong, true)); }
+if (song) ["pointerdown", "keydown"].forEach(ev => addEventListener(ev, startSong, true));
+tourShow();
 </script>
 </body>
 </html>

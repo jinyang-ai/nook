@@ -1,3 +1,5 @@
+<img src="docs/icon.png" width="96" alt="Nook icon">
+
 # Nook
 
 A tiny macOS menu bar app that turns your trackpad's corners and edges into shortcuts.

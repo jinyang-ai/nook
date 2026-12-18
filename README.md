@@ -1,4 +1,4 @@
-# Trackpad Corners
+# Nook
 
 A tiny macOS menu bar app that turns your trackpad's corners and edges into shortcuts.
 
@@ -16,19 +16,19 @@ Click the menu bar icon for the panel: two dot-matrix dials for brightness and v
 Needs macOS 14+ and the Xcode command line tools (`xcode-select --install`).
 
 ```bash
-git clone https://github.com/jinyang-ai/trackpad-corners.git
-cd trackpad-corners
+git clone https://github.com/jinyang-ai/nook.git
+cd nook
 ./make-cert.sh        # once: local signing cert so the permission survives rebuilds
 ./build.sh install    # builds, copies to ~/Applications and launches
 ```
 
-Then allow **Trackpad Corners** in System Settings → Privacy & Security → **Accessibility** (needed for key actions and to keep the cursor still while you slide). Turn on **Open at login** in the panel.
+Then allow **Nook** in System Settings → Privacy & Security → **Accessibility** (needed for key actions and to keep the cursor still while you slide). Turn on **Open at login** in the panel.
 
-Prefer a download? Grab the zip from [Releases](https://github.com/jinyang-ai/trackpad-corners/releases), move the app to Applications, then run `xattr -dr com.apple.quarantine /Applications/TrackpadCorners.app` once (the app isn't notarized).
+Prefer a download? Grab the zip from [Releases](https://github.com/jinyang-ai/nook/releases), move the app to Applications, then run `xattr -dr com.apple.quarantine /Applications/Nook.app` once (the app isn't notarized).
 
 ## Configure
 
-Most things are in the panel. Everything is in `~/.config/trackpad-corners/config.json` (panel → ⋯ → Edit config file, then Reload).
+Most things are in the panel. Everything is in `~/.config/nook/config.json` (panel → EDIT CONFIG; quit and reopen Nook to apply).
 
 | Key | Default | |
 |---|---|---|
@@ -46,8 +46,8 @@ Most things are in the panel. Everything is in `~/.config/trackpad-corners/confi
 
 - Uses Apple's private `MultitouchSupport` and `DisplayServices` frameworks, so it can't ship on the App Store and could break in a future macOS.
 - Plugging in or removing a Magic Trackpad restarts touch listening automatically.
-- Debug: `build/TrackpadCorners.app/Contents/MacOS/TrackpadCorners --debug` (live touches), `--selftest`. Gesture log: `~/Library/Logs/TrackpadCorners.log`.
-- Uninstall: quit from the panel, delete `~/Applications/TrackpadCorners.app` and `~/.config/trackpad-corners`.
+- Debug: `build/Nook.app/Contents/MacOS/Nook --debug` (live touches), `--selftest`. Gesture log: `~/Library/Logs/Nook.log`.
+- Uninstall: quit from the panel, delete `~/Applications/Nook.app` and `~/.config/nook`.
 
 ## License
 

@@ -1,8 +1,8 @@
 #!/bin/zsh
-# Creates a self-signed code-signing certificate ("Trackpad Corners Local Signing") in your login keychain.
+# Creates a self-signed code-signing certificate ("Nook Local Signing") in your login keychain.
 # build.sh signs with it, so macOS keeps the Accessibility permission across rebuilds. Run once.
 set -euo pipefail
-NAME="Trackpad Corners Local Signing"
+NAME="Nook Local Signing"
 KEYCHAIN="${KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}"
 if security find-identity -p codesigning "$KEYCHAIN" | grep -q "\"$NAME\""; then
   echo "\"$NAME\" already exists"; exit 0

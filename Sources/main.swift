@@ -1,4 +1,4 @@
-// TrackpadCorners — menu bar app: corner double-taps + edge slides on the trackpad.
+// Nook — menu bar app: corner double-taps + edge slides on the trackpad.
 import Cocoa
 import SwiftUI
 import ServiceManagement
@@ -11,7 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        let img = NSImage(systemSymbolName: "hand.tap", accessibilityDescription: "Trackpad Corners")?
+        let img = NSImage(systemSymbolName: "hand.tap", accessibilityDescription: "Nook")?
             .withSymbolConfiguration(.init(pointSize: 15, weight: .medium))
         img?.isTemplate = true
         status.button?.image = img
@@ -38,7 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         AppDelegate.restartTouches()
         DeviceWatcher.start()
-        Log.write("launch: trackpads=\(Model.shared.trackpads) accessibility=\(AXIsProcessTrusted()) eventTap=\(EventTap.tap != nil)")
+        // Keep the login item pointing at this copy of the app (it may have been moved or renamed).
+        if Settings.config.openAtLogin, SMAppService.mainApp.status != .enabled { try? SMAppService.mainApp.register() }
+        Log.write("launch: login=\(SMAppService.mainApp.status == .enabled) trackpads=\(Model.shared.trackpads) accessibility=\(AXIsProcessTrusted()) eventTap=\(EventTap.tap != nil)")
         if Model.shared.trackpads == 0 { HUD.shared.show(symbol: "exclamationmark.triangle", text: "No trackpad found") }
 
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in

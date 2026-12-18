@@ -212,6 +212,8 @@ final class Model: ObservableObject {
             HUD.shared.show(symbol: "exclamationmark.triangle", text: "Login item: \(error.localizedDescription)")
         }
         withAnimation(Theme.snappy) { login = SMAppService.mainApp.status == .enabled }
+        let on = login
+        Settings.update { $0.openAtLogin = on }
     }
 
     static func openAccessibilitySettings() {
@@ -334,8 +336,8 @@ struct PanelView: View {
     var header: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Trackpad Corners").font(.system(size: 21, weight: .regular, design: .serif))
-                Text("DOUBLE-TAP · SLIDE").font(N.mono(9.5)).tracking(1.2).foregroundStyle(N.dim)
+                Text("Nook").font(.system(size: 24, weight: .regular, design: .serif))
+                Text("TRACKPAD CORNERS & EDGES").font(N.mono(9.5)).tracking(1.2).foregroundStyle(N.dim)
             }
             Spacer()
             PowerChip(on: m.enabled) { m.setEnabled(!m.enabled) }

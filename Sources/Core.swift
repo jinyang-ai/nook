@@ -1,4 +1,4 @@
-// TrackpadCorners — menu bar app: corner double-taps + edge slides on the trackpad.
+// Nook — menu bar app: corner double-taps + edge slides on the trackpad.
 import Cocoa
 import CoreAudio
 import AudioToolbox
@@ -12,9 +12,9 @@ func dlog(_ s: @autoclosure () -> String) {
 }
 func now() -> Double { ProcessInfo.processInfo.systemUptime }
 
-/// Gesture-level log at ~/Library/Logs/TrackpadCorners.log (no per-frame data).
+/// Gesture-level log at ~/Library/Logs/Nook.log (no per-frame data).
 enum Log {
-    static let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/TrackpadCorners.log")
+    static let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Nook.log")
     static let queue = DispatchQueue(label: "log")
     static let fmt: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss.SSS"; return f }()
     static func write(_ s: String) {
@@ -79,6 +79,7 @@ struct Config: Codable {
     var maxContactSize = 0.0       // reject contacts with a larger area (0 = off; overlaps fingers, so unused)
     var maxContactLength = 13.0    // reject contacts whose long axis exceeds this: fingers 7–12.6, wrists 13.4+
     var haptics = true             // trackpad clicks at 10% detents and when a corner fires
+    var openAtLogin = false        // remembered so the login item survives moving or renaming the app
 
     init() {}
     init(from d: Decoder) throws {
@@ -96,12 +97,20 @@ struct Config: Codable {
         maxContactSize = try c.decodeIfPresent(Double.self, forKey: .maxContactSize) ?? def.maxContactSize
         maxContactLength = try c.decodeIfPresent(Double.self, forKey: .maxContactLength) ?? def.maxContactLength
         haptics = try c.decodeIfPresent(Bool.self, forKey: .haptics) ?? def.haptics
+        openAtLogin = try c.decodeIfPresent(Bool.self, forKey: .openAtLogin) ?? def.openAtLogin
     }
 
     static let url = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".config/trackpad-corners/config.json")
+        .appendingPathComponent(".config/nook/config.json")
+    /// Where the config lived before the app was called Nook.
+    static let legacyDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/trackpad-corners")
 
     static func load() -> (Config, String?) {
+        let fm = FileManager.default
+        let dir = url.deletingLastPathComponent()
+        if !fm.fileExists(atPath: dir.path), fm.fileExists(atPath: legacyDir.path) {
+            try? fm.moveItem(at: legacyDir, to: dir)
+        }
         if let data = try? Data(contentsOf: url) {
             do { return (try JSONDecoder().decode(Config.self, from: data), nil) }
             catch { return (Config(), "Config error: \(error.localizedDescription) — using defaults") }

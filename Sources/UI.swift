@@ -163,6 +163,11 @@ final class Model: ObservableObject {
     @Published var login = false
     @Published var trackpads = 0
     @Published var panelShown = false
+    struct Update: Equatable { let version: String; let url: URL }
+    @Published var update: Update?
+    @Published var welcomed = Settings.config.welcomed
+    @Published var triedCorner = false
+    @Published var triedSlide = false
     var hasVolume = true
     var hasBrightness = true
 
@@ -191,8 +196,20 @@ final class Model: ObservableObject {
         if focus != .brightness { withAnimation(Theme.spring) { focus = .brightness } }
     }
 
+    func finishWelcome() {
+        guard !welcomed else { return }
+        withAnimation(Theme.spring) { welcomed = true }
+        Settings.update { $0.welcomed = true }
+        // Now that the panel has explained why, ask for Accessibility.
+        if !AXIsProcessTrusted() {
+            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(opts)
+        }
+    }
+
     func flashCorner(_ c: Corner) {
         flash = c
+        triedCorner = true
         // Echo in the menu bar: the corner's dot swells, then settles.
         if let button = (NSApp.delegate as? AppDelegate)?.status.button {
             button.image = StatusIcon.make(lit: c)
@@ -307,12 +324,18 @@ struct PanelView: View {
     var solidBackground = false // for snapshots
     static let width: CGFloat = 340
 
-    enum Issue: Equatable { case noTrackpad, noAccess }
-    var issue: Issue? { m.trackpads == 0 ? .noTrackpad : (!m.accessibility ? .noAccess : nil) }
+    enum Issue: Equatable { case unsupported, noTrackpad, noAccess }
+    var issue: Issue? {
+        if !Health.touch { return .unsupported }
+        return m.trackpads == 0 ? .noTrackpad : (!m.accessibility ? .noAccess : nil)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             header.appear(0, shown)
+            if !m.welcomed {
+                WelcomeStrip().transition(.opacity.combined(with: .move(edge: .top)))
+            }
             if let issue {
                 IssueStrip(issue: issue).transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -340,6 +363,7 @@ struct PanelView: View {
         .foregroundStyle(N.ink)
         .focusEffectDisabled() // no keyboard focus rings on the chips
         .animation(Theme.spring, value: issue)
+        .animation(Theme.spring, value: m.welcomed)
         .animation(Theme.spring, value: m.enabled)
     }
 
@@ -371,7 +395,17 @@ struct PanelView: View {
             }
             .padding(.leading, -8) // hover capsules overhang; the text itself aligns with the column
             Spacer()
-            CreditLink()
+            if let u = m.update {
+                // A newer release takes the credit's spot until installed.
+                HStack(spacing: 6) {
+                    Circle().fill(N.red).frame(width: 5, height: 5)
+                    TextButton("UPDATE \(u.version) ↗") { NSWorkspace.shared.open(u.url) }
+                }
+                .padding(.trailing, -8)
+                .transition(.opacity)
+            } else {
+                CreditLink()
+            }
         }
     }
 }
@@ -490,23 +524,88 @@ struct PowerChip: View {
     }
 }
 
+/// First run: what Nook does, with live checkmarks as you try each gesture.
+struct WelcomeStrip: View {
+    @EnvironmentObject var m: Model
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("TRY IT").font(N.mono(10.5, .semibold)).tracking(1)
+                Spacer()
+                TextButton(m.triedCorner && m.triedSlide ? "DONE ✓" : "SKIP") { Model.shared.finishWelcome() }
+                    .padding(.trailing, -8)
+            }
+            step("01", "DOUBLE-TAP ANY CORNER", done: m.triedCorner)
+            step("02", "SLIDE ONE FINGER UP AN EDGE", done: m.triedSlide)
+            Text("CLICK A LABEL BELOW TO CHANGE WHAT IT DOES")
+                .font(N.mono(8.5)).tracking(1).foregroundStyle(N.dim)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(N.ink.opacity(0.35), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [0.01, 4])))
+        .onChange(of: m.triedCorner && m.triedSlide) { _, both in
+            if both { DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { Model.shared.finishWelcome() } }
+        }
+    }
+
+    func step(_ n: String, _ text: String, done: Bool) -> some View {
+        HStack(spacing: 8) {
+            Text(n).font(N.mono(9.5)).foregroundStyle(N.faint)
+            Text(text).font(N.mono(9.5, .medium)).tracking(1).foregroundStyle(done ? N.dim : N.ink)
+                .strikethrough(done, color: N.dim)
+            Spacer()
+            ZStack {
+                Circle().strokeBorder(N.ink.opacity(done ? 0 : 0.3), lineWidth: 1)
+                Circle().fill(done ? N.red : Color.clear).scaleEffect(done ? 1 : 0.2)
+            }
+            .frame(width: 9, height: 9)
+            .animation(.spring(response: 0.35, dampingFraction: 0.55), value: done)
+        }
+    }
+}
+
 struct IssueStrip: View {
     let issue: PanelView.Issue
+    var title: String {
+        switch issue {
+        case .noAccess: "ACCESSIBILITY IS OFF"
+        case .noTrackpad: "NO TRACKPAD FOUND"
+        case .unsupported: "TRACKPAD ACCESS CHANGED"
+        }
+    }
+    var detail: String {
+        switch issue {
+        case .noAccess: "NEEDED FOR KEYS & LOCK"
+        case .noTrackpad: "GESTURES START ON THEIR OWN"
+        case .unsupported: "THIS MACOS NEEDS A NEWER NOOK"
+        }
+    }
+    var button: String {
+        switch issue {
+        case .noAccess: "ALLOW →"
+        case .noTrackpad: "RETRY"
+        case .unsupported: "UPDATES ↗"
+        }
+    }
     var body: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 7) {
                     Circle().fill(N.red).frame(width: 6, height: 6)
                         .phaseAnimator([1.0, 0.3]) { v, p in v.opacity(p) } animation: { _ in .easeInOut(duration: 0.7) }
-                    Text(issue == .noAccess ? "ACCESSIBILITY IS OFF" : "NO TRACKPAD FOUND").font(N.mono(10.5, .semibold)).tracking(1)
+                    Text(title).font(N.mono(10.5, .semibold)).tracking(1)
                 }
-                Text(issue == .noAccess ? "NEEDED FOR KEYS & LOCK" : "GESTURES START ON THEIR OWN")
+                Text(detail)
                     .font(N.mono(8.5)).tracking(1).foregroundStyle(N.dim)
                     .padding(.leading, 13)
             }
             Spacer(minLength: 0)
-            InvertButton(issue == .noAccess ? "ALLOW →" : "RETRY") {
-                if issue == .noAccess { Model.openAccessibilitySettings() } else { AppDelegate.restartTouches() }
+            InvertButton(button) {
+                switch issue {
+                case .noAccess: Model.openAccessibilitySettings()
+                case .noTrackpad: AppDelegate.restartTouches()
+                case .unsupported: NSWorkspace.shared.open(URL(string: "https://github.com/jinyang-ai/nook/releases")!)
+                }
             }
         }
         .padding(12)
@@ -1193,6 +1292,7 @@ struct NotchShape: Shape {
 
 struct HUDView: View {
     @ObservedObject var s: HUDState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     static let contentHeight: CGFloat = 30
 
     var body: some View {
@@ -1248,8 +1348,8 @@ struct HUDView: View {
         .frame(width: s.width)
         .background(NotchShape().fill(Color.black))
         // Rubber-band when a slide pushes past 0% or 100%.
-        .scaleEffect(x: 1 + 0.05 * s.stretch, y: 1 + 0.14 * s.stretch, anchor: .top)
-        .scaleEffect(x: s.visible ? 1 : 0.82, y: s.visible ? 1 : 0.35, anchor: .top)
+        .scaleEffect(x: reduceMotion ? 1 : 1 + 0.05 * s.stretch, y: reduceMotion ? 1 : 1 + 0.14 * s.stretch, anchor: .top)
+        .scaleEffect(x: s.visible || reduceMotion ? 1 : 0.82, y: s.visible || reduceMotion ? 1 : 0.35, anchor: .top) // Reduce Motion: fade only
         .opacity(s.visible ? 1 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, .dark)

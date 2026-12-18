@@ -6,8 +6,14 @@ cd "$(dirname "$0")"
 APP=build/Nook.app
 rm -rf build
 mkdir -p "$APP/Contents/MacOS"
-swiftc -O -swift-version 5 Sources/*.swift -o "$APP/Contents/MacOS/Nook" \
-  -framework Cocoa -framework CoreAudio -framework AudioToolbox -framework ServiceManagement
+# Universal (Apple silicon + Intel), built against macOS 14 so nothing newer slips in.
+for arch in arm64 x86_64; do
+  swiftc -O -swift-version 5 -target $arch-apple-macos14.0 Sources/*.swift -o "build/Nook-$arch" \
+    -framework Cocoa -framework CoreAudio -framework AudioToolbox -framework ServiceManagement 2>&1 | grep -v "warning:\|^ *|\|^ *\^\|^$" || true
+  [[ -f "build/Nook-$arch" ]] || { echo "build failed ($arch)"; exit 1; }
+done
+lipo -create build/Nook-arm64 build/Nook-x86_64 -output "$APP/Contents/MacOS/Nook"
+rm build/Nook-arm64 build/Nook-x86_64
 cp Info.plist "$APP/Contents/Info.plist"
 # App icon: drop a 1024×1024 PNG at assets/AppIcon.png and it becomes the Finder/Dock icon.
 if [[ -f assets/AppIcon.png ]]; then

@@ -17,7 +17,9 @@ enum Log {
     static let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Nook.log")
     static let queue = DispatchQueue(label: "log")
     static let fmt: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss.SSS"; return f }()
+    static var muted = false // tests
     static func write(_ s: String) {
+        if muted { return }
         let line = "\(fmt.string(from: Date())) \(s)\n"
         dlog(s)
         queue.async {
@@ -129,6 +131,8 @@ struct Config: Codable {
     var haptics = true             // trackpad clicks at 10% detents and when a corner fires
     var openAtLogin = false        // remembered so the login item survives moving or renaming the app
     var appearance = "system"      // panel look: "system", "light" or "dark"
+    var welcomed = false           // first-run welcome shown and dismissed
+    var checkForUpdates = true     // once a day, ask GitHub if a newer release exists (no other network use)
 
     init() {}
     init(from d: Decoder) throws {
@@ -148,6 +152,8 @@ struct Config: Codable {
         haptics = try c.decodeIfPresent(Bool.self, forKey: .haptics) ?? def.haptics
         openAtLogin = try c.decodeIfPresent(Bool.self, forKey: .openAtLogin) ?? def.openAtLogin
         appearance = try c.decodeIfPresent(String.self, forKey: .appearance) ?? def.appearance
+        welcomed = try c.decodeIfPresent(Bool.self, forKey: .welcomed) ?? true // existing installs have been through setup
+        checkForUpdates = try c.decodeIfPresent(Bool.self, forKey: .checkForUpdates) ?? def.checkForUpdates
     }
 
     static let url = FileManager.default.homeDirectoryForCurrentUser
@@ -225,6 +231,7 @@ enum Shared {
 struct Touch { let id: Int32; let x: Float; let y: Float; var size: Float = 0; var major: Float = 0 }
 
 final class Engine {
+    var clock: () -> Double = now // swapped in tests
     struct Track {
         let startX: Float, startY: Float, startT: Double
         var maxMove: Float = 0
@@ -250,13 +257,16 @@ final class Engine {
     func cornerOf(_ x: Float, _ y: Float, _ c: Config) -> Corner? {
         let cx = Float(c.cornerSize), cy = Float(min(0.45, c.cornerSize * 1.5)) // pad is wider than tall
         let left = x < cx, right = x > 1 - cx, bottom = y < cy, top = y > 1 - cy
-        switch (left, right, top, bottom) {
-        case (true, _, true, _): return .topLeft
-        case (_, true, true, _): return .topRight
-        case (true, _, _, true): return .bottomLeft
-        case (_, true, _, true): return .bottomRight
-        default: return nil
+        let corner: Corner? = switch (left, right, top, bottom) {
+        case (true, _, true, _): .topLeft
+        case (_, true, true, _): .topRight
+        case (true, _, _, true): .bottomLeft
+        case (_, true, _, true): .bottomRight
+        default: nil
         }
+        // A corner set to off is plain trackpad: no haptics, no flash, no swallowed click.
+        guard let corner, (c.corners[corner.rawValue] ?? "none") != "none" else { return nil }
+        return corner
     }
 
     func edgeOf(_ x: Float, _ c: Config) -> Edge? {
@@ -267,7 +277,7 @@ final class Engine {
     }
 
     func frame(_ touches: [Touch], cfg: Config) {
-        let t = now()
+        let t = clock()
         let ids = Set(touches.map(\.id))
         peakFingers = max(peakFingers, touches.count)
 
@@ -348,7 +358,7 @@ final class Engine {
                 slidThisSequence = true
                 Shared.sliding = true
                 if let a = tr.anchor { EventTap.pin(at: a) }
-                DispatchQueue.main.async { Haptic.grab() }
+                DispatchQueue.main.async { Haptic.grab(); Model.shared.triedSlide = true }
                 dlog("slide start \(edge)")
                 Actions.slide(edge, delta: Double(dy) * cfg.sensitivity, cfg)
             }
@@ -496,7 +506,11 @@ final class TouchListener {
 // MARK: - Actions
 
 enum Actions {
+    /// Tests set this to record gestures instead of running them.
+    nonisolated(unsafe) static var sink: ((String) -> Void)?
+
     static func slide(_ edge: Edge, delta: Double, _ cfg: Config) {
+        if let sink { sink("slide \(edge == .left ? "left" : "right")"); return }
         let kind = edge == .left ? cfg.leftEdge : cfg.rightEdge
         DispatchQueue.main.async {
             switch kind {
@@ -508,6 +522,7 @@ enum Actions {
     }
 
     static func corner(_ c: Corner, _ cfg: Config) {
+        if let sink { sink("corner \(c.rawValue)"); return }
         let action = cfg.corners[c.rawValue] ?? "none"
         Log.write("double tap \(c.rawValue) -> \(action) (accessibility: \(AXIsProcessTrusted()))")
         DispatchQueue.main.async { run(action) }
@@ -681,9 +696,19 @@ enum Brightness {
         return b
     }
 
+    private static var keyCarry = 0.0
     static func nudge(_ delta: Double) {
         guard let base = slideLevel ?? current() else {
-            HUD.shared.show(symbol: "sun.max", text: "Built-in display not available"); return
+            // No direct control (macOS changed it, or no built-in display): fall back to the brightness keys.
+            guard builtinDisplay() != nil else {
+                HUD.shared.show(symbol: "sun.max", text: "Built-in display not available"); return
+            }
+            keyCarry += delta
+            while abs(keyCarry) >= 1.0 / 16 {
+                MediaKey.post(keyCarry > 0 ? 2 : 3) // NX_KEYTYPE_BRIGHTNESS_UP / DOWN
+                keyCarry -= keyCarry > 0 ? 1.0 / 16 : -1.0 / 16
+            }
+            return
         }
         if (base >= 1 && delta > 0) || (base <= 0 && delta < 0) { Overscroll.push(delta) } else { Overscroll.reset() }
         set(Float(Double(base) + delta), hud: true)
@@ -811,3 +836,50 @@ let tapCallback: CGEventTapCallBack = { _, type, event, _ in
     return Unmanaged.passUnretained(event)
 }
 
+
+// MARK: - Health check (private frameworks can change in any macOS update)
+
+enum Health {
+    /// Every private piece Nook leans on, checked once at launch and logged.
+    static var touch: Bool { MT.createList != nil && MT.register != nil && MT.start != nil }
+    static var brightness: Bool { DS.get != nil && DS.set != nil }
+    static var motor: Bool { MT.actuatorCreate != nil && MT.actuate != nil }
+    static func report() -> String {
+        let os = ProcessInfo.processInfo.operatingSystemVersionString
+        return "health: touch=\(touch) brightness=\(brightness ? "direct" : "keys") haptics=\(motor ? "motor" : "system") macOS \(os)"
+    }
+}
+
+// MARK: - Update check
+
+/// Once a day, asks GitHub for the latest release. Nothing else ever touches the network.
+enum Updater {
+    static let api = URL(string: "https://api.github.com/repos/jinyang-ai/nook/releases/latest")!
+    static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
+
+    /// "1.10" > "1.9"; ignores a leading "v".
+    static func isNewer(_ a: String, than b: String) -> Bool {
+        let p = { (s: String) in s.trimmingCharacters(in: CharacterSet(charactersIn: "vV")).split(separator: ".").map { Int($0) ?? 0 } }
+        let x = p(a), y = p(b)
+        for i in 0..<max(x.count, y.count) {
+            let l = i < x.count ? x[i] : 0, r = i < y.count ? y[i] : 0
+            if l != r { return l > r }
+        }
+        return false
+    }
+
+    static func check() {
+        guard Settings.config.checkForUpdates else { return }
+        var req = URLRequest(url: api)
+        req.setValue("Nook", forHTTPHeaderField: "User-Agent")
+        req.timeoutInterval = 15
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            guard let data, let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let tag = j["tag_name"] as? String, let page = (j["html_url"] as? String).flatMap(URL.init(string:)),
+                  isNewer(tag, than: current) else { return }
+            let v = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+            Log.write("update available: \(v)")
+            DispatchQueue.main.async { Model.shared.update = Model.Update(version: v, url: page) }
+        }.resume()
+    }
+}

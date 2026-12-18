@@ -42,6 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: NSStatusItem!
     var panel: PanelController?
     var tapRetry: Timer?
+    var watchdog: Timer?
+    var updateTimer: Timer?
 
     func applicationDidFinishLaunching(_ n: Notification) {
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -53,8 +55,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if let err = Settings.reload() { HUD.shared.show(symbol: "exclamationmark.triangle", text: err) }
 
-        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(opts)
+        // First run: the panel explains things before macOS asks for Accessibility (see finishWelcome).
+        if Settings.config.welcomed {
+            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(opts)
+        }
         if !EventTap.install() {
             // Picks up the permission as soon as it is granted, no relaunch needed.
             tapRetry = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in
@@ -72,13 +77,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Keep the login item pointing at this copy of the app (it may have been moved or renamed).
         if Settings.config.openAtLogin, SMAppService.mainApp.status != .enabled { try? SMAppService.mainApp.register() }
         Log.write("launch: login=\(SMAppService.mainApp.status == .enabled) trackpads=\(Model.shared.trackpads) accessibility=\(AXIsProcessTrusted()) eventTap=\(EventTap.tap != nil)")
+        Log.write(Health.report())
         if Model.shared.trackpads == 0 { HUD.shared.show(symbol: "exclamationmark.triangle", text: "No trackpad found") }
 
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { AppDelegate.restartTouches() }
-        }
-        if CommandLine.arguments.contains("--open-panel") {
+        watchLifecycle()
+        Updater.check()
+        updateTimer = Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { _ in Updater.check() }
+        if !Settings.config.welcomed || CommandLine.arguments.contains("--open-panel") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.togglePanel() }
+        }
+    }
+
+    /// Sleep, wake, screen lock and fast user switching all stop the trackpad feed or the event tap.
+    /// Start both fresh afterwards; never leave the cursor pinned across a sleep.
+    func watchLifecycle() {
+        let ws = NSWorkspace.shared.notificationCenter
+        let recover: (String) -> Void = { why in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                Log.write("recover after \(why)")
+                AppDelegate.restartTouches()
+                if let t = EventTap.tap, !CGEvent.tapIsEnabled(tap: t) { CGEvent.tapEnable(tap: t, enable: true) }
+            }
+        }
+        ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
+            Shared.sliding = false
+            EventTap.unpin()
+        }
+        ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in recover("wake") }
+        ws.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { _ in recover("screen wake") }
+        ws.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { _ in recover("user switch") }
+        DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main) { _ in recover("unlock") }
+        // Belt and braces: macOS can switch the event tap off at any time; check every few seconds.
+        watchdog = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
+            if let t = EventTap.tap, !CGEvent.tapIsEnabled(tap: t) {
+                CGEvent.tapEnable(tap: t, enable: true)
+                Log.write("event tap was off; re-enabled")
+            }
         }
     }
 
@@ -154,6 +188,9 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-panel"), i + 1 < Comma
     m.refresh()
     m.trackpads = 1
     m.accessibility = !CommandLine.arguments.contains("--issue")
+    m.welcomed = !CommandLine.arguments.contains("--welcome")
+    if CommandLine.arguments.contains("--welcome-half") { m.welcomed = false; m.triedCorner = true }
+    if CommandLine.arguments.contains("--update") { m.update = .init(version: "1.4", url: Updater.api) }
     m.panelShown = true
     let host = NSHostingView(rootView: PanelView(solidBackground: true).environmentObject(m))
     host.frame.size = host.fittingSize
@@ -174,7 +211,93 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-panel"), i + 1 < Comma
     app.run()
 }
 
+if CommandLine.arguments.contains("--test") {
+    // Gesture engine tests: synthetic touch frames in, recorded gestures out. No trackpad needed.
+    Log.muted = true
+    Shared.lastKey = -100
+    var fired: [String] = []
+    Actions.sink = { fired.append($0) }
+    var failures = 0
+    func scenario(_ name: String, expect: [String], cfg: Config = Config(), _ build: (inout [(Double, [Touch])]) -> Void) {
+        var frames: [(Double, [Touch])] = []
+        build(&frames)
+        let e = Engine()
+        var clock = 0.0
+        e.clock = { clock }
+        fired = []
+        for (t, touches) in frames { clock = t; e.frame(touches, cfg: cfg) }
+        let got = Array(Set(fired)).sorted()
+        let ok = got == expect.sorted()
+        if !ok { failures += 1 }
+        print(ok ? "  ok  " : "  FAIL", name, ok ? "" : "expected \(expect) got \(got)")
+    }
+    func tap(_ f: inout [(Double, [Touch])], at t: Double, x: Float, y: Float, dur: Double = 0.08, id: Int32 = 1, major: Float = 9) {
+        f.append((t, [Touch(id: id, x: x, y: y, size: 1, major: major)]))
+        f.append((t + dur / 2, [Touch(id: id, x: x, y: y, size: 1, major: major)]))
+        f.append((t + dur, []))
+    }
+    func slide(_ f: inout [(Double, [Touch])], at t: Double, x: Float, from y0: Float, to y1: Float, steps: Int = 20, major: Float = 9) {
+        for i in 0...steps {
+            let y = y0 + (y1 - y0) * Float(i) / Float(steps)
+            f.append((t + Double(i) * 0.016, [Touch(id: 7, x: x, y: y, size: 1, major: major)]))
+        }
+        f.append((t + Double(steps + 1) * 0.016, []))
+    }
+    print("Corner double-tap")
+    scenario("double-tap top-right fires", expect: ["corner topRight"]) { f in
+        tap(&f, at: 0, x: 0.96, y: 0.95); tap(&f, at: 0.2, x: 0.96, y: 0.95) }
+    scenario("each corner maps correctly", expect: ["corner topLeft", "corner bottomLeft", "corner bottomRight"]) { f in
+        tap(&f, at: 0, x: 0.03, y: 0.97); tap(&f, at: 0.2, x: 0.03, y: 0.97)
+        tap(&f, at: 2, x: 0.03, y: 0.03); tap(&f, at: 2.2, x: 0.03, y: 0.03)
+        tap(&f, at: 4, x: 0.97, y: 0.03); tap(&f, at: 4.2, x: 0.97, y: 0.03) }
+    scenario("single tap does nothing", expect: []) { f in tap(&f, at: 0, x: 0.96, y: 0.95) }
+    scenario("taps too far apart do nothing", expect: []) { f in
+        tap(&f, at: 0, x: 0.96, y: 0.95); tap(&f, at: 0.9, x: 0.96, y: 0.95) }
+    scenario("taps in different corners do nothing", expect: []) { f in
+        tap(&f, at: 0, x: 0.96, y: 0.95); tap(&f, at: 0.2, x: 0.04, y: 0.95) }
+    scenario("long press does nothing", expect: []) { f in
+        tap(&f, at: 0, x: 0.96, y: 0.95, dur: 0.6); tap(&f, at: 0.8, x: 0.96, y: 0.95, dur: 0.6) }
+    scenario("taps in the middle do nothing", expect: []) { f in
+        tap(&f, at: 0, x: 0.5, y: 0.5); tap(&f, at: 0.2, x: 0.5, y: 0.5) }
+    scenario("two fingers do nothing", expect: []) { f in
+        for t in [0.0, 0.2] {
+            f.append((t, [Touch(id: 1, x: 0.96, y: 0.95, size: 1, major: 9), Touch(id: 2, x: 0.5, y: 0.5, size: 1, major: 9)]))
+            f.append((t + 0.08, [])) } }
+    scenario("wrist-sized contact does nothing", expect: []) { f in
+        tap(&f, at: 0, x: 0.96, y: 0.95, major: 16); tap(&f, at: 0.2, x: 0.96, y: 0.95, major: 16) }
+    scenario("tap that moves is not a tap", expect: []) { f in
+        for t in [0.0, 0.2] {
+            f.append((t, [Touch(id: 1, x: 0.96, y: 0.95, size: 1, major: 9)]))
+            f.append((t + 0.04, [Touch(id: 1, x: 0.90, y: 0.88, size: 1, major: 9)]))
+            f.append((t + 0.08, [])) } }
+    scenario("off corner never fires", expect: [], cfg: { var c = Config(); c.corners["topRight"] = "none"; return c }()) { f in
+        tap(&f, at: 0, x: 0.96, y: 0.95); tap(&f, at: 0.2, x: 0.96, y: 0.95) }
+    print("Edge slide")
+    scenario("slide up the right edge", expect: ["slide right"]) { f in slide(&f, at: 0, x: 0.97, from: 0.3, to: 0.7) }
+    scenario("slide down the left edge", expect: ["slide left"]) { f in slide(&f, at: 0, x: 0.03, from: 0.7, to: 0.3) }
+    scenario("slide in the middle does nothing", expect: []) { f in slide(&f, at: 0, x: 0.5, from: 0.3, to: 0.7) }
+    scenario("tiny wobble does not start a slide", expect: []) { f in slide(&f, at: 0, x: 0.97, from: 0.5, to: 0.51) }
+    scenario("wrist on the edge does nothing", expect: []) { f in slide(&f, at: 0, x: 0.97, from: 0.3, to: 0.7, major: 16) }
+    scenario("sideways swipe off the edge does nothing", expect: []) { f in
+        for i in 0...20 { f.append((Double(i) * 0.016, [Touch(id: 7, x: 0.97 - Float(i) * 0.02, y: 0.5 + Float(i) * 0.002, size: 1, major: 9)])) }
+        f.append((0.4, [])) }
+    scenario("edge set to off does nothing", expect: [], cfg: { var c = Config(); c.rightEdge = "none"; return c }()) { f in
+        slide(&f, at: 0, x: 0.97, from: 0.3, to: 0.7) }
+    Shared.lastKey = 0.0
+    scenario("typing guard blocks a slide right after a key press", expect: []) { f in slide(&f, at: 0.1, x: 0.97, from: 0.3, to: 0.7) }
+    Shared.lastKey = -100
+    print("Updates")
+    for (a, b, want) in [("v1.10", "1.9", true), ("1.2", "1.2", false), ("v1.3", "1.2", true), ("1.2", "1.3", false), ("2", "1.9.9", true)] {
+        let ok = Updater.isNewer(a, than: b) == want
+        if !ok { failures += 1 }
+        print(ok ? "  ok  " : "  FAIL", "\(a) newer than \(b) = \(want)")
+    }
+    print(failures == 0 ? "all passed" : "\(failures) failed")
+    exit(failures == 0 ? 0 : 1)
+}
+
 if CommandLine.arguments.contains("--selftest") {
+    print(Health.report())
     print("MultitouchSupport:", MT.createList != nil && MT.register != nil && MT.start != nil)
     print("DisplayServices:", DS.get != nil && DS.set != nil)
     print("trackpads:", TouchListener.shared.start())

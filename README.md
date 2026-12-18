@@ -43,12 +43,17 @@ Most things are in the panel. Everything is in `~/.config/nook/config.json` (pan
 | `typingGuard` | `0.8` | ignore new edge/corner touches this long after a key press |
 | `maxContactLength` | `13.0` | ignore contacts longer than this (wrists); check `contact` lines in the log to tune |
 | `haptics` | `true` | trackpad clicks while sliding |
+| `appearance` | `"system"` | panel look: `system`, `light` or `dark` |
+| `checkForUpdates` | `true` | once a day, ask GitHub whether a newer release exists |
 
 ## Notes
 
-- Uses Apple's private `MultitouchSupport` and `DisplayServices` frameworks, so it can't ship on the App Store and could break in a future macOS.
-- Plugging in or removing a Magic Trackpad restarts touch listening automatically.
-- Debug: `build/Nook.app/Contents/MacOS/Nook --debug` (live touches), `--selftest`. Gesture log: `~/Library/Logs/Nook.log`.
+- Runs on Apple silicon and Intel Macs, macOS 14 or later.
+- Uses Apple's private `MultitouchSupport` and `DisplayServices` frameworks, so it can't ship on the App Store and could break in a future macOS. Nook checks them at launch: if brightness control goes away it falls back to the brightness keys, haptics fall back to the system ones, and if trackpad access breaks the panel says so and links to updates.
+- Recovers on its own after sleep, screen lock, user switching, and plugging in or removing a Magic Trackpad.
+- Privacy: no accounts or analytics, and touches are never stored. The only network request is the daily update check to GitHub (turn off with `checkForUpdates`).
+- Tests: `build/Nook.app/Contents/MacOS/Nook --test` runs the gesture engine against synthetic touches.
+- Debug: `--debug` (live touches), `--selftest`. Gesture log: `~/Library/Logs/Nook.log`.
 - Uninstall: quit from the panel, delete `~/Applications/Nook.app` and `~/.config/nook`.
 
 ## License

@@ -129,7 +129,7 @@ struct Config: Codable {
     var maxContactSize = 0.0       // reject contacts with a larger area (0 = off; overlaps fingers, so unused)
     var maxContactLength = 13.0    // reject contacts whose long axis exceeds this: fingers 7–12.6, wrists 13.4+
     var haptics = true             // trackpad clicks at 10% detents and when a corner fires
-    var openAtLogin = false        // remembered so the login item survives moving or renaming the app
+    var openAtLogin = true         // remembered so the login item survives moving or renaming the app
     var appearance = "system"      // panel look: "system", "light" or "dark"
     var welcomed = false           // first-run welcome shown and dismissed
     var checkForUpdates = true     // once a day, ask GitHub if a newer release exists

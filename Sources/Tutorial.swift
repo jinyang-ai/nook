@@ -220,14 +220,10 @@ struct TutorialView: View {
         VStack(spacing: 10) {
             TutorialPad().frame(height: 236)
             HStack(spacing: 10) {
-                ZStack(alignment: .leading) {
-                    Text(line).font(.system(size: 18, weight: .regular, design: .serif))
-                        .lineLimit(1).minimumScaleFactor(0.6)
-                        .id(line)
-                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 7)),
-                                                removal: .opacity.combined(with: .offset(y: -7))))
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Typed(text: line)
+                    .font(.system(size: 18, weight: .regular, design: .serif))
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 if t.current != .finale {
                     HStack(spacing: 5) {
                         ForEach(t.steps.indices, id: \.self) { i in
@@ -281,6 +277,33 @@ struct TutorialView: View {
                 return "\(list.prefix(1).uppercased() + list.dropFirst()) are here too."
             }
         }
+    }
+}
+
+/// Text that types itself out whenever it changes, so the eye goes to the new instruction.
+/// The letters still to come are laid out but clear, so nothing shifts or rescales while it types.
+struct Typed: View {
+    let text: String
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var count = 0
+    @State private var typing = ""
+
+    var body: some View {
+        let n = still ? text.count : (typing == text ? min(count, text.count) : 0)
+        let chars = Array(text)
+        let done = String(chars.prefix(max(0, n - 1)))
+        let head = n > 0 ? String(chars[n - 1]) : ""
+        let rest = String(chars.dropFirst(n))
+        return (Text(done) + Text(head).foregroundColor(n < chars.count ? N.red : N.ink) + Text(rest).foregroundColor(.clear))
+            .task(id: text) {
+                typing = text
+                count = 0
+                for i in 1...max(1, text.count) {
+                    try? await Task.sleep(for: .milliseconds(i == 1 ? 120 : 22)) // a breath, then about 45 letters a second
+                    if Task.isCancelled { return }
+                    count = i
+                }
+            }
     }
 }
 

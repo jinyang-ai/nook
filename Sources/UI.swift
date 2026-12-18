@@ -256,7 +256,7 @@ final class Model: ObservableObject {
             if let err { Log.write("settings: open failed (\(err.localizedDescription))") }
         }
         guard retry else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
             guard !AXIsProcessTrusted(), !settingsInFront else { return }
             Log.write("settings: not in front after opening, trying again")
             let p = Process()
@@ -272,17 +272,20 @@ final class Model: ObservableObject {
     /// Ask macOS for Accessibility, then open the right Settings pane.
     /// The ask is what puts Nook in that pane's list, switched off (checked on macOS 26 with a never-trusted copy);
     /// opening the pane closes the system alert, so the user lands on the list with one switch to flip.
-    static func requestAccessibility() {
+    /// `auto`: Nook did this by itself at first launch, nobody pressed ALLOW.
+    static func requestAccessibility(auto: Bool = false) {
         if !AXIsProcessTrusted() {
             let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(opts)
         }
-        Log.write("allow pressed (accessibility: \(AXIsProcessTrusted()))")
-        Analytics.track("setup_allow_pressed")
+        Log.write("\(auto ? "opening settings by itself" : "allow pressed") (accessibility: \(AXIsProcessTrusted()))")
+        Analytics.track(auto ? "setup_settings_auto" : "setup_allow_pressed")
         awaitingSwitch = !AXIsProcessTrusted()
         waitTicks = 0
         Model.shared.askedAccess = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { openAccessibilitySettings() }
+        // The system alert takes the front as it appears (seen on macOS 26: the pane opened behind it), so the
+        // pane is opened once the alert is up, and openAccessibilitySettings checks and opens it again if needed.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { openAccessibilitySettings() }
     }
 
     /// True from pressing ALLOW until macOS reports the grant. A first run showed people stop at the list,

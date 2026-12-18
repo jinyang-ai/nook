@@ -79,7 +79,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppDelegate.restartTouches()
         DeviceWatcher.start()
         // Keep the login item pointing at this copy of the app (it may have been moved or renamed).
-        if Settings.config.openAtLogin, SMAppService.mainApp.status != .enabled { try? SMAppService.mainApp.register() }
+        // Opening at login is the default. Installs from before 1.5.2 were given "off" without choosing it, so
+        // they are switched on once; turning it off in the panel afterwards sticks. Scratch test copies stay out.
+        if ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] == nil {
+            if !UserDefaults.standard.bool(forKey: "loginDefaulted") {
+                UserDefaults.standard.set(true, forKey: "loginDefaulted")
+                if !Settings.config.openAtLogin { Settings.update { $0.openAtLogin = true } }
+            }
+            if Settings.config.openAtLogin, SMAppService.mainApp.status != .enabled { try? SMAppService.mainApp.register() }
+        }
         Log.write("launch: login=\(SMAppService.mainApp.status == .enabled) trackpads=\(Model.shared.trackpads) accessibility=\(AXIsProcessTrusted()) eventTap=\(EventTap.tap != nil)")
         Log.write(Health.report())
         _ = Analytics.installID
@@ -105,6 +113,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Debug: act as if ALLOW was pressed, to check the system prompt and the notch reminder.
         if CommandLine.arguments.contains("--press-allow") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Model.requestAccessibility() }
+        }
+        // A fresh install without access: nobody should have to find a button. Ask macOS and open the Accessibility
+        // list by itself, a beat after the panel has appeared; the notch then says to switch Nook on.
+        if !Settings.config.welcomed, !AXIsProcessTrusted(), !CommandLine.arguments.contains("--press-allow") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                if !AXIsProcessTrusted(), !Model.awaitingSwitch { Model.requestAccessibility(auto: true) }
+            }
         }
         // Debug: --tutorial shows the first-run walkthrough straight away.
         let lesson = CommandLine.arguments.contains("--tutorial")

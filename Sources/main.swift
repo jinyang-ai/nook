@@ -7,6 +7,21 @@ import CoreAudio
 /// Menu bar mark: one solid trackpad tile with a corner bitten out and a dot sitting in that nook.
 /// The nook sits top-right; when a corner fires it jumps to that corner for a moment.
 enum StatusIcon {
+    /// What the menu bar shows at rest: Nook's mark, or a red slashed microphone while Nook has the mic muted.
+    /// A call app's own button does not show this mute, so the menu bar has to.
+    static func idle() -> NSImage { Mic.muted ? micOff : make(lit: nil) }
+    static let micOff: NSImage = {
+        let cfg = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold).applying(.init(paletteColors: [.systemRed]))
+        let img = NSImage(systemSymbolName: "mic.slash.fill", accessibilityDescription: "Nook: microphone muted")?.withSymbolConfiguration(cfg) ?? make(lit: nil)
+        img.isTemplate = false
+        return img
+    }()
+    static func refresh() {
+        guard let button = (NSApp.delegate as? AppDelegate)?.status?.button else { return }
+        button.image = idle()
+        button.toolTip = Mic.muted ? "Microphone muted by Nook" : nil
+    }
+
     static func make(lit: Corner?) -> NSImage {
         let img = NSImage(size: NSSize(width: 20, height: 16), flipped: false) { _ in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
@@ -45,9 +60,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var watchdog: Timer?
     var updateTimer: Timer?
 
+    /// Quitting Nook must not leave the microphone muted with nothing on screen to say so.
+    /// An update is different: the new copy starts straight away and shows the same state.
+    func applicationWillTerminate(_ n: Notification) {
+        if !Updater.relaunching, Mic.muted { Mic.setMuted(false) }
+    }
+
     func applicationDidFinishLaunching(_ n: Notification) {
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        status.button?.image = StatusIcon.make(lit: nil)
+        status.button?.image = StatusIcon.idle()
+        status.button?.toolTip = Mic.muted ? "Microphone muted by Nook" : nil
         status.button?.target = self
         status.button?.action = #selector(togglePanel)
         status.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -157,6 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 CGEvent.tapEnable(tap: t, enable: true)
                 Log.write("event tap was off; re-enabled")
             }
+            StatusIcon.refresh() // the mic can be switched back on from elsewhere
         }
     }
 
@@ -439,6 +462,12 @@ if let i = CommandLine.arguments.firstIndex(of: "--self-update"), i + 2 < Comman
     let why = Updater.install(zip: URL(fileURLWithPath: CommandLine.arguments[i + 1]), expecting: CommandLine.arguments[i + 2])
     print(why ?? "installed"); exit(why == nil ? 0 : 1)
 }
+// Debug: the microphone's state, or with "toggle" flip it for the whole Mac: --mic [toggle]
+if let i = CommandLine.arguments.firstIndex(of: "--mic") {
+    if CommandLine.arguments.dropFirst(i + 1).first == "toggle" { print(Mic.setMuted(!Mic.muted) ? "set" : "cannot mute this mic") }
+    print("inputs: \(Mic.inputs().count), default muted: \(Mic.muted)")
+    exit(0)
+}
 // Debug: the real check against GitHub, with download and swap, without relaunching. For a scratch copy.
 if CommandLine.arguments.contains("--check-update") {
     Updater.check { print($0); exit(0) }
@@ -531,11 +560,17 @@ if CommandLine.arguments.contains("--test") {
         print(why == nil ? "  ok  " : "  FAIL", "this copy passes its own signature check", why ?? "")
     }
     print("Analytics")
-    for (action, want) in [("mute", "mute"), ("keys:cmd+shift+4", "keys"), ("shell:say hello", "shell"), ("open:~/Desktop/x", "open"),
+    for (action, want) in [("mute", "mute"), ("micMute", "micMute"), ("keys:cmd+shift+4", "keys"), ("shell:say hello", "shell"), ("open:~/Desktop/x", "open"),
                            ("brightness", "brightness"), ("something:secret", "other"), ("", "other")] {
         let ok = Analytics.kind(action) == want && !Analytics.enabled // never sends under --test
         if !ok { failures += 1 }
         print(ok ? "  ok  " : "  FAIL", "\"\(action)\" is reported as \(want)")
+    }
+    print("Mic")
+    do {
+        let ok = Catalog.corner.contains { $0.id == "micMute" } && !Actions.needsAccessibility.contains("micMute")
+        if !ok { failures += 1 }
+        print(ok ? "  ok  " : "  FAIL", "Mute mic is a preset and works without Accessibility")
     }
     print(failures == 0 ? "all passed" : "\(failures) failed")
     exit(failures == 0 ? 0 : 1)

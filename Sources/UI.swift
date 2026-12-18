@@ -82,6 +82,7 @@ struct ActionInfo: Identifiable { let id: String; let name: String; let symbol: 
 enum Catalog {
     static let corner: [ActionInfo] = [
         .init(id: "mute", name: "Mute sound", symbol: "speaker.slash.fill"),
+        .init(id: "micMute", name: "Mute mic", symbol: "mic.slash.fill"),
         .init(id: "playPause", name: "Play or pause", symbol: "playpause.fill"),
         .init(id: "next", name: "Next track", symbol: "forward.fill"),
         .init(id: "previous", name: "Previous track", symbol: "backward.fill"),
@@ -215,7 +216,7 @@ final class Model: ObservableObject {
         // Echo in the menu bar: the corner's dot swells, then settles.
         if let button = (NSApp.delegate as? AppDelegate)?.status.button {
             button.image = StatusIcon.make(lit: c)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { button.image = StatusIcon.make(lit: nil) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { button.image = StatusIcon.idle() }
         }
         flashCount += 1
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in if self?.flash == c { self?.flash = nil } }

@@ -560,6 +560,7 @@ enum Actions {
         switch a {
         case "none", "": break
         case "mute": Audio.toggleMute()
+        case "micMute": Mic.toggle()
         case "playPause": MediaKey.post(16); HUD.shared.show(symbol: "playpause.fill", text: "Play / Pause")
         case "next": MediaKey.post(17); HUD.shared.show(symbol: "forward.fill", text: "Next")
         case "previous": MediaKey.post(18); HUD.shared.show(symbol: "backward.fill", text: "Previous")
@@ -586,6 +587,107 @@ enum Actions {
                 HUD.shared.show(symbol: "questionmark.circle", text: "Unknown action: \(a)")
             }
         }
+    }
+}
+
+/// The microphone, muted for the whole Mac: every call app goes quiet at once (Meet, Zoom, Teams, FaceTime),
+/// whichever window is in front. The call app's own mute button does not change, so the menu bar icon says it instead.
+enum Mic {
+    private static let system = AudioObjectID(kAudioObjectSystemObject)
+    private static func addr(_ sel: AudioObjectPropertySelector, _ el: AudioObjectPropertyElement = kAudioObjectPropertyElementMain) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioDevicePropertyScopeInput, mElement: el)
+    }
+    private static func settable(_ dev: AudioObjectID, _ a: inout AudioObjectPropertyAddress) -> Bool {
+        guard AudioObjectHasProperty(dev, &a) else { return false }
+        var can: DarwinBoolean = false
+        return AudioObjectIsPropertySettable(dev, &a, &can) == noErr && can.boolValue
+    }
+    private static func read<T: BitwiseCopyable>(_ dev: AudioObjectID, _ a: inout AudioObjectPropertyAddress, _ initial: T) -> T? {
+        var value = initial, size = UInt32(MemoryLayout<T>.size)
+        guard AudioObjectHasProperty(dev, &a) else { return nil }
+        return AudioObjectGetPropertyData(dev, &a, 0, nil, &size, &value) == noErr ? value : nil
+    }
+
+    static func defaultInput() -> AudioObjectID? {
+        var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+                                           mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        let id: AudioObjectID? = read(system, &a, AudioObjectID(0))
+        return id == 0 ? nil : id
+    }
+    /// Every device that can record. A call app may be set to a microphone other than the Mac's default one.
+    static func inputs() -> [AudioObjectID] {
+        var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices,
+                                           mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &a, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &a, 0, nil, &size, &ids) == noErr else { return [] }
+        return ids.filter { dev in
+            var s = addr(kAudioDevicePropertyStreams); var n: UInt32 = 0
+            return AudioObjectGetPropertyDataSize(dev, &s, 0, nil, &n) == noErr && n > 0
+        }
+    }
+    private static func uid(_ dev: AudioObjectID) -> String {
+        var a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceUID,
+                                           mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var cf: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        let err = withUnsafeMutablePointer(to: &cf) { AudioObjectGetPropertyData(dev, &a, 0, nil, &size, $0) }
+        return err == noErr ? (cf?.takeRetainedValue() as String? ?? "\(dev)") : "\(dev)"
+    }
+    /// Microphones without a mute switch are muted by their input level instead.
+    private static func levels(_ dev: AudioObjectID) -> [AudioObjectPropertyElement] {
+        [0, 1, 2].filter { var a = addr(kAudioDevicePropertyVolumeScalar, $0); return settable(dev, &a) }
+    }
+
+    static func isMuted(_ dev: AudioObjectID) -> Bool? {
+        var m = addr(kAudioDevicePropertyMute)
+        if let v: UInt32 = read(dev, &m, UInt32(0)) { return v != 0 }
+        let els = levels(dev)
+        guard !els.isEmpty else { return nil }
+        return els.allSatisfy { var a = addr(kAudioDevicePropertyVolumeScalar, $0); return (read(dev, &a, Float32(1)) ?? 1) <= 0.001 }
+    }
+    @discardableResult private static func set(_ dev: AudioObjectID, muted: Bool) -> Bool {
+        var m = addr(kAudioDevicePropertyMute)
+        if settable(dev, &m) {
+            var v: UInt32 = muted ? 1 : 0
+            return AudioObjectSetPropertyData(dev, &m, 0, nil, UInt32(MemoryLayout<UInt32>.size), &v) == noErr
+        }
+        let els = levels(dev)
+        guard !els.isEmpty else { return false }
+        let key = "micLevel." + uid(dev) // kept on disk: the level to come back to survives a relaunch
+        if muted {
+            var a = addr(kAudioDevicePropertyVolumeScalar, els[0])
+            if let now = read(dev, &a, Float32(0)), now > 0.001 { UserDefaults.standard.set(now, forKey: key) }
+        }
+        let target: Float32 = muted ? 0 : (UserDefaults.standard.object(forKey: key) as? Float ?? 0.7)
+        var ok = false
+        for el in els {
+            var a = addr(kAudioDevicePropertyVolumeScalar, el); var v = target
+            if AudioObjectSetPropertyData(dev, &a, 0, nil, UInt32(MemoryLayout<Float32>.size), &v) == noErr { ok = true }
+        }
+        return ok
+    }
+
+    static var muted: Bool { defaultInput().flatMap { isMuted($0) } ?? false }
+
+    /// False when the microphone in use cannot be muted; then nothing else is touched either.
+    @discardableResult static func setMuted(_ on: Bool) -> Bool {
+        guard let main = defaultInput(), set(main, muted: on) else { return false }
+        for dev in inputs() where dev != main { set(dev, muted: on) }
+        return true
+    }
+
+    static func toggle() {
+        guard defaultInput() != nil else { HUD.shared.show(symbol: "mic.badge.xmark", text: "No microphone found"); return }
+        let on = !muted
+        if setMuted(on) {
+            Log.write("mic \(on ? "muted" : "on")")
+            HUD.shared.show(symbol: on ? "mic.slash.fill" : "mic.fill", text: on ? "Mic muted" : "Mic on")
+        } else {
+            HUD.shared.show(symbol: "mic.badge.xmark", text: "This mic can't be muted")
+        }
+        StatusIcon.refresh()
     }
 }
 
@@ -902,7 +1004,7 @@ enum Analytics {
     /// person typed after the colon never leaves the Mac, and neither does any name Nook does not ship.
     static func kind(_ action: String) -> String {
         let name = action.split(separator: ":", maxSplits: 1).first.map(String.init) ?? ""
-        return ["mute", "playPause", "next", "previous", "lock", "missionControl", "keys", "shell", "open",
+        return ["mute", "micMute", "playPause", "next", "previous", "lock", "missionControl", "keys", "shell", "open",
                 "volume", "brightness", "none"].contains(name) ? name : "other"
     }
 
@@ -1056,6 +1158,7 @@ enum Updater {
         return status == errSecSuccess ? nil : "the download is not signed like this copy (\(status))"
     }
 
+    static var relaunching = false // an update is swapping copies: the next one carries on, so quit hooks stand down
     /// Starts the new copy once this one has quit. The next launch says which version it came from.
     static func relaunch(from: String) {
         UserDefaults.standard.set(from, forKey: "updatedFrom")
@@ -1063,6 +1166,7 @@ enum Updater {
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = ["-c", "while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do sleep 0.2; done; open \"$0\"", Bundle.main.bundlePath]
         try? p.run()
+        relaunching = true
         DispatchQueue.main.async { NSApp.terminate(nil) }
     }
 }

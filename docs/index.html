@@ -176,13 +176,13 @@ h1 i { font-style: normal; color: var(--red); }
 
 .glass { background: var(--glass); -webkit-backdrop-filter: blur(22px) saturate(1.4); backdrop-filter: blur(22px) saturate(1.4);
          box-shadow: inset 0 0 0 1px rgba(var(--f),.14), 0 24px 40px -24px rgba(0,0,0,var(--drop)); }
-.player { position: absolute; left: 24px; top: 58px; width: 232px; padding: 10px; border-radius: 18px; display: flex; align-items: center; gap: 12px; color: rgb(var(--f)); }
-.art { width: 46px; height: 46px; border-radius: 11px; flex: none; background: #111 radial-gradient(circle, #fff 1.3px, transparent 1.6px) 0 0 / 7px 7px;
-       -webkit-mask: radial-gradient(circle at 30% 70%, #000 20%, rgba(0,0,0,.25) 75%); mask: radial-gradient(circle at 30% 70%, #000 20%, rgba(0,0,0,.25) 75%); }
-.artbox { width: 46px; height: 46px; border-radius: 11px; background: var(--red); flex: none; }
+.player { position: absolute; left: 24px; top: 58px; width: 264px; padding: 10px; border-radius: 18px; display: flex; align-items: center; gap: 12px; color: rgb(var(--f)); }
+.artbox { width: 46px; height: 46px; border-radius: 11px; background: #111 url(media/cover.jpg) center / cover; flex: none; }
 .player .t { flex: 1; min-width: 0; }
 .player .t b { display: block; font-size: 13.5px; font-weight: 600; letter-spacing: -.01em; }
 .player .t span { font-size: 12px; opacity: .6; }
+.player .t b, .player .t span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.player .t span { display: block; }
 .eq { display: flex; align-items: flex-end; gap: 2.5px; height: 18px; margin-right: 6px; transform-origin: bottom; transition: transform .12s; }
 .eq i { width: 3px; height: 100%; border-radius: 2px; background: currentColor; transform-origin: bottom; transform: scaleY(.16); }
 .playing .eq i { animation: eq .9s ease-in-out infinite; }
@@ -482,8 +482,8 @@ footer span:last-child { display: flex; gap: 20px; }
           <span id="clock">Thu 9:41</span>
         </div>
         <div class="player glass playing" id="player">
-          <div class="artbox"><div class="art"></div></div>
-          <div class="t"><b>Slow Mornings</b><span id="ptxt">Playing</span></div>
+          <div class="artbox"></div>
+          <div class="t"><b>Delilah (pull me out of this)</b><span id="ptxt">Fred again..</span></div>
           <div class="eq" id="eq"><i></i><i></i><i></i><i></i></div>
         </div>
         <div class="sel" id="sel"></div>
@@ -736,6 +736,11 @@ micon.addEventListener("click", () => { userActed(); setPanel(!S.panel); });
 
 // ---------- State and actions ----------
 const lit = $("lit"), eq = $("eq"), player = $("player");
+const ARTIST = "Fred again..";
+const songWanted = getComputedStyle(player).display !== "none"; // no card (phones), no music
+const song = songWanted ? new Audio("media/delilah.mp3") : null;
+let songOn = false, songTrying = false, heard = { vol: S.vol, muted: S.muted, playing: S.playing };
+if (song) { song.loop = true; song.preload = "auto"; }
 let tabOn = false; // true once the visitor (not the auto demo) has moved brightness
 function tabFx() {
   const t = tabOn && S.bri < .8 ? 1 - (.8 - S.bri) * .8 : 1;
@@ -745,9 +750,32 @@ function tabFx() {
 function screenFx() {
   tabFx();
   lit.style.filter = `brightness(${.3 + .7 * S.bri})`;
-  eq.style.transform = `scaleY(${S.muted ? .12 : .25 + .75 * S.vol})`;
-  player.classList.toggle("playing", S.playing);
-  $("ptxt").textContent = S.muted ? "Muted" : (S.playing ? "Playing" : "Paused");
+  syncSong();
+  const h = song ? heard : S; // the card is the real player: it shows what you hear
+  eq.style.transform = `scaleY(${h.muted ? .12 : .25 + .75 * h.vol})`;
+  player.classList.toggle("playing", h.playing && (songOn || !song));
+  $("ptxt").textContent = ARTIST + " · " + (song && !songOn ? "Click for sound" : h.muted ? "Muted" : (h.playing ? "Playing" : "Paused"));
+}
+
+// ---------- Music: the card is a real player, so the corners and the volume edge change what you hear ----------
+// Browsers only let sound start after a click, a tap or a key, so it starts on arrival where allowed and on the first one otherwise.
+// Only a visitor's own gestures reach the music: the ghost demo moves the dials, never the sound.
+function syncSong() {
+  if (!song) return;
+  if (!demoOn) heard = { vol: S.vol, muted: S.muted, playing: S.playing };
+  song.volume = heard.muted ? 0 : clamp(heard.vol);
+  if (!songOn) return;
+  if (heard.playing && song.paused) song.play().catch(() => {});
+  if (!heard.playing && !song.paused) song.pause();
+}
+function startSong() {
+  if (!song || songOn || songTrying) return;
+  songTrying = true;
+  song.play().then(() => {
+    songOn = true; songTrying = false;
+    ["pointerdown", "keydown"].forEach(ev => removeEventListener(ev, startSong, true));
+    screenFx();
+  }).catch(() => { songTrying = false; });
 }
 function detent(from, to) { // a click through the trackpad at every 10%, a firm knock at the ends
   if (Math.floor(from * 10) !== Math.floor(to * 10)) buzz(6);
@@ -836,7 +864,9 @@ function pos(e) {
   return [(e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height, e.clientX - b.left, e.clientY - b.top];
 }
 let demoOn = true, idleT;
-function userActed() { touched = true; demoOn = false; clearTimeout(idleT); idleT = setTimeout(() => { demoOn = true; tabOn = false; tabFx(); hint.innerHTML = TRY; runDemo(); }, 12000); }
+function userActed() {
+  if (demoOn && song) { Object.assign(S, heard); demoOn = false; screenFx(); renderPanel(); } // take over from where the music really is
+  touched = true; demoOn = false; clearTimeout(idleT); idleT = setTimeout(() => { demoOn = true; tabOn = false; tabFx(); hint.innerHTML = TRY; runDemo(); }, 12000); }
 pad.addEventListener("pointerdown", e => { userActed(); pad.setPointerCapture(e.pointerId); down(...pos(e)); });
 pad.addEventListener("pointermove", e => { if (e.buttons || e.pointerType === "touch") move(...pos(e)); });
 pad.addEventListener("pointerup", up);
@@ -1092,6 +1122,7 @@ function layout() { fitPanel(); drawWall(); }
 applyPage(root.dataset.pref || "sys");
 layout(); addEventListener("resize", layout);
 screenFx(); renderPanel();
+if (song) { startSong(); ["pointerdown", "keydown"].forEach(ev => addEventListener(ev, startSong, true)); }
 </script>
 </body>
 </html>

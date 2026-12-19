@@ -31,9 +31,12 @@ enum StatusIcon {
             case .topRight: CGPoint(x: tile.maxX, y: tile.maxY)
             case .bottomLeft: CGPoint(x: tile.minX, y: tile.minY)
             case .bottomRight: CGPoint(x: tile.maxX, y: tile.minY)
+            case .midLeft: CGPoint(x: tile.minX, y: tile.midY)
+            case .midRight: CGPoint(x: tile.maxX, y: tile.midY)
             }
-            let sx: CGFloat = k.x == tile.minX ? 1 : -1, sy: CGFloat = k.y == tile.minY ? 1 : -1
-            let bite: CGFloat = 6.4, dot: CGFloat = 2.5, off: CGFloat = 1
+            let mid = lit?.isMid ?? false
+            let sx: CGFloat = k.x == tile.minX ? 1 : -1, sy: CGFloat = mid ? 0 : (k.y == tile.minY ? 1 : -1)
+            let bite: CGFloat = mid ? 5 : 6.4, dot: CGFloat = 2.5, off: CGFloat = 1
             let rounded = CGPath(roundedRect: tile, cornerWidth: 3, cornerHeight: 3, transform: nil)
             let clip = CGMutablePath()
             clip.addPath(rounded)
@@ -118,6 +121,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Analytics.track("app_launched", ["accessibility": AXIsProcessTrusted(), "trackpads": Model.shared.trackpads,
                                          "welcomed": Settings.config.welcomed, "login_item": SMAppService.mainApp.status == .enabled])
         Analytics.daily()
+        // Debug: open the walkthrough on its pick-a-shortcut step: --walkthrough-pick. For a scratch copy.
+        if CommandLine.arguments.contains("--walkthrough-pick") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Tutorial.shared.start(); Tutorial.shared.jumpToPick() }
+        }
         // The first launch after an update that installed itself.
         if let from = UserDefaults.standard.string(forKey: "updatedFrom") {
             UserDefaults.standard.removeObject(forKey: "updatedFrom")
@@ -280,6 +287,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-panel"), i + 1 < Comma
         m.brightness = Double(CommandLine.arguments[j + 1]) ?? m.brightness
     }
     if CommandLine.arguments.contains("--update") { m.update = .init(version: "1.4", url: Updater.api) }
+    if CommandLine.arguments.contains("--mids") { m.config.corners["midLeft"] = "micMute"; m.config.corners["midRight"] = "next" }
     m.panelShown = true
     let host = NSHostingView(rootView: PanelView(solidBackground: true).environmentObject(m))
     host.frame.size = host.fittingSize
@@ -369,7 +377,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-onboarding"), i + 1 < 
         }),
         (1.0, { snap("2-access-allowed"); lesson.start() }), // the app starts it by itself once access is granted
         (0.9, {
-            check("walkthrough opens on the left edge, five steps", lesson.isOpen && Shared.tutorial && lesson.steps.count == 5
+            check("walkthrough opens on the left edge, seven steps", lesson.isOpen && Shared.tutorial && lesson.steps.count == 7
                   && lesson.current == .slide(.left, "brightness") && lesson.phase == .touch)
             snapLesson("3-touch-here")
             feed(doubleTap(at: 10, x: 0.03, y: 0.97)) // top-left is play: still runs, but is not what was asked
@@ -437,8 +445,34 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-onboarding"), i + 1 < 
             snapLesson("10-screenshot-done")
         }),
         (1.5, {
+            check("screenshot moves on to mute mic at middle right", lesson.current == .corner(.midRight, "micMute") && !lesson.done)
+            snapLesson("11-mic")
+            feed(doubleTap(at: 80, x: 0.97, y: 0.5))
+        }),
+        (0.3, {
+            check("first double-tap there mutes the mic and the step waits for a second",
+                  lesson.muteTaps == 1 && lesson.micMuted && !lesson.done && fired.contains("corner midRight"))
+            snapLesson("12-mic-muted")
+            feed(doubleTap(at: 90, x: 0.97, y: 0.5))
+        }),
+        (1.8, {
+            check("second double-tap unmutes and moves on to the empty spot", !lesson.micMuted && lesson.current == .pick(.midLeft) && !lesson.done)
+            snapLesson("13-pick")
+            feed(doubleTap(at: 100, x: 0.03, y: 0.5))
+            lesson.pick(.midRight, "next")
+        }),
+        (0.3, {
+            check("the empty spot does nothing until it is filled, and only that spot can be", !lesson.done && !fired.contains("corner midLeft")
+                  && (m.config.corners["midLeft"] ?? "none") == "none" && m.config.corners["midRight"] == "micMute")
+            lesson.pick(.midLeft, "next")
+        }),
+        (0.3, {
+            check("picking an action fills the spot and completes the step", lesson.done && m.config.corners["midLeft"] == "next" && Settings.config.corners["midLeft"] == "next")
+            snapLesson("14-picked")
+        }),
+        (1.5, {
             check("last screen shows the two corners left", lesson.current == .finale && lesson.rest == [.topLeft, .bottomLeft])
-            snapLesson("11-finale")
+            snapLesson("15-finale")
             check("setup is not over until Done", !m.welcomed)
             lesson.finish(skipped: false)
         }),
@@ -446,7 +480,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-onboarding"), i + 1 < 
             check("Done closes the walkthrough", !lesson.isOpen && !Shared.tutorial)
             check("welcomed is saved to the config", m.welcomed && Settings.config.welcomed)
             check("after Done the panel points at its corner labels", m.customizeHint)
-            snap("12-everyday")
+            snap("16-everyday")
         }),
     ]
     func run(_ k: Int) {
@@ -513,6 +547,24 @@ if CommandLine.arguments.contains("--test") {
         tap(&f, at: 2, x: 0.03, y: 0.03); tap(&f, at: 2.2, x: 0.03, y: 0.03)
         tap(&f, at: 4, x: 0.97, y: 0.03); tap(&f, at: 4.2, x: 0.97, y: 0.03) }
     scenario("single tap does nothing", expect: []) { f in tap(&f, at: 0, x: 0.96, y: 0.95) }
+    let mids: Config = { var c = Config(); c.corners["midLeft"] = "micMute"; c.corners["midRight"] = "next"; return c }()
+    scenario("middle left is plain trackpad until it is set", expect: []) { f in
+        tap(&f, at: 0, x: 0.03, y: 0.5); tap(&f, at: 0.2, x: 0.03, y: 0.5) }
+    scenario("middle right fires out of the box", expect: ["corner midRight"]) { f in
+        tap(&f, at: 0, x: 0.97, y: 0.5); tap(&f, at: 0.2, x: 0.97, y: 0.5) }
+    scenario("middle right set to nothing never fires", expect: [], cfg: { var c = Config(); c.corners["midRight"] = "none"; return c }()) { f in
+        tap(&f, at: 0, x: 0.97, y: 0.5); tap(&f, at: 0.2, x: 0.97, y: 0.5) }
+    scenario("double-tap the middle of each edge fires", expect: ["corner midLeft", "corner midRight"], cfg: mids) { f in
+        tap(&f, at: 0, x: 0.03, y: 0.5); tap(&f, at: 0.2, x: 0.03, y: 0.5)
+        tap(&f, at: 2, x: 0.97, y: 0.45); tap(&f, at: 2.2, x: 0.97, y: 0.55) }
+    scenario("between a corner and the middle nothing fires", expect: [], cfg: mids) { f in
+        tap(&f, at: 0, x: 0.03, y: 0.72); tap(&f, at: 0.2, x: 0.03, y: 0.72) }
+    scenario("a corner tap then a middle tap do nothing", expect: [], cfg: mids) { f in
+        tap(&f, at: 0, x: 0.03, y: 0.97); tap(&f, at: 0.2, x: 0.03, y: 0.5) }
+    scenario("corners still fire with the middles set", expect: ["corner topLeft"], cfg: mids) { f in
+        tap(&f, at: 0, x: 0.03, y: 0.97); tap(&f, at: 0.2, x: 0.03, y: 0.97) }
+    scenario("a slide from the middle slides and does not fire", expect: ["slide left"], cfg: mids) { f in
+        slide(&f, at: 0, x: 0.03, from: 0.5, to: 0.8); slide(&f, at: 1, x: 0.03, from: 0.5, to: 0.2) }
     scenario("taps too far apart do nothing", expect: []) { f in
         tap(&f, at: 0, x: 0.96, y: 0.95); tap(&f, at: 0.9, x: 0.96, y: 0.95) }
     scenario("taps in different corners do nothing", expect: []) { f in
@@ -571,6 +623,16 @@ if CommandLine.arguments.contains("--test") {
         let ok = Catalog.corner.contains { $0.id == "micMute" } && !Actions.needsAccessibility.contains("micMute")
         if !ok { failures += 1 }
         print(ok ? "  ok  " : "  FAIL", "Mute mic is a preset and works without Accessibility")
+    }
+    do {
+        func load(_ json: String) -> Config? { try? JSONDecoder().decode(Config.self, from: Data(json.utf8)) }
+        let old = load(#"{"corners": {"topLeft": "next", "topRight": "mute", "bottomLeft": "lock", "bottomRight": "none"}}"#)
+        let off = load(#"{"corners": {"topLeft": "next", "midRight": "none"}}"#)
+        let ok = Config().corners["midRight"] == "micMute" && Config().corners["midLeft"] == "none"
+            && old?.corners["midRight"] == "micMute" && old?.corners["topLeft"] == "next" && old?.corners["bottomRight"] == "none"
+            && off?.corners["midRight"] == "none"
+        if !ok { failures += 1 }
+        print(ok ? "  ok  " : "  FAIL", "middle right is Mute mic by default, also in a setup saved before it existed, and stays off once set to nothing")
     }
     print(failures == 0 ? "all passed" : "\(failures) failed")
     exit(failures == 0 ? 0 : 1)

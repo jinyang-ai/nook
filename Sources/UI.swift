@@ -123,7 +123,8 @@ final class MenuTarget: NSObject {
 }
 
 enum PopupMenu {
-    static func show(_ items: [PopItem]) {
+    /// At the pointer, or hanging under `view` when the menu opens by itself and the pointer is elsewhere.
+    static func show(_ items: [PopItem], under view: NSView? = nil) {
         let menu = NSMenu()
         menu.autoenablesItems = false
         for it in items {
@@ -141,8 +142,20 @@ enum PopupMenu {
             i.state = it.checked ? .on : .off
             menu.addItem(i)
         }
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        if let view, view.window != nil {
+            menu.popUp(positioning: nil, at: NSPoint(x: view.bounds.minX, y: view.isFlipped ? view.bounds.maxY + 5 : view.bounds.minY - 5), in: view)
+        } else {
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
     }
+}
+
+/// A place in a SwiftUI view that AppKit can hang a menu from.
+final class MenuAnchor { weak var view: NSView? }
+struct MenuAnchorView: NSViewRepresentable {
+    let anchor: MenuAnchor
+    func makeNSView(context: Context) -> NSView { let v = NSView(); anchor.view = v; return v }
+    func updateNSView(_ v: NSView, context: Context) { anchor.view = v }
 }
 
 // MARK: - Model (main thread)
@@ -1005,6 +1018,8 @@ extension Corner {
         case .topRight: "Top right"
         case .bottomLeft: "Bottom left"
         case .bottomRight: "Bottom right"
+        case .midLeft: "Middle left"
+        case .midRight: "Middle right"
         }
     }
     var alignment: Alignment {
@@ -1013,6 +1028,8 @@ extension Corner {
         case .topRight: .topTrailing
         case .bottomLeft: .bottomLeading
         case .bottomRight: .bottomTrailing
+        case .midLeft: .leading
+        case .midRight: .trailing
         }
     }
     var arrow: String {
@@ -1021,9 +1038,13 @@ extension Corner {
         case .topRight: "arrow.up.right"
         case .bottomLeft: "arrow.down.left"
         case .bottomRight: "arrow.down.right"
+        case .midLeft: "arrow.left"
+        case .midRight: "arrow.right"
         }
     }
-    var trailing: Bool { self == .topRight || self == .bottomRight }
+    var trailing: Bool { self == .topRight || self == .bottomRight || self == .midRight }
+    /// "Top left corner", "Middle left edge".
+    var place: String { title + (isMid ? " edge" : " corner") }
 }
 
 /// The trackpad, drawn in dots. Each label is a button: corners open the double-tap action list,
@@ -1045,11 +1066,14 @@ struct TrackpadMap: View {
                     EdgeTag(edge: .right).frame(width: ew)
                 }
                 .padding(6)
+                // A middle spot that is set needs the row the hint sits in.
+                let midSet = Corner.allCases.contains { $0.isMid && (m.config.corners[$0.rawValue] ?? "none") != "none" }
                 VStack(spacing: 4) {
                     Text("DOUBLE-TAP A CORNER")
                     Text("SLIDE ALONG AN EDGE")
                 }
                 .font(N.mono(8.5)).tracking(1.1).foregroundStyle(N.faint)
+                .opacity(midSet ? 0 : 1)
                 .allowsHitTesting(false)
                 // Two labels share a row: cap each at half of it so long names shrink instead of overlapping.
                 let tagMax = max(60, (g.size.width - 2 * (ew + 6) - 6) / 2)
@@ -1078,14 +1102,19 @@ struct CornerTag: View {
         let info = Catalog.info(current, in: Catalog.corner)
         let flashing = m.flash == corner
         let off = current == "none"
+        let bare = off && corner.isMid // a middle spot nobody has set: just a quiet plus
         Button { taps += 1; menu(current, info) } label: {
             HStack(spacing: 5) {
-                if corner.trailing { label(info, off) }
-                Image(systemName: corner.arrow).font(.system(size: 7.5, weight: .bold)).opacity(0.6)
-                if !corner.trailing { label(info, off) }
+                if bare {
+                    Image(systemName: "plus").font(.system(size: 8, weight: .bold)).opacity(0.75)
+                } else {
+                    if corner.trailing { label(info, off) }
+                    Image(systemName: corner.arrow).font(.system(size: 7.5, weight: .bold)).opacity(0.6)
+                    if !corner.trailing { label(info, off) }
+                }
             }
             .foregroundStyle(hover || flashing ? N.paper : (off ? N.dim : N.ink))
-            .padding(.horizontal, 9).frame(height: 24)
+            .padding(.horizontal, bare ? 0 : 9).frame(width: bare ? 24 : nil, height: 24)
             .background(Capsule().fill(flashing ? N.red : (hover ? N.ink : N.ink.opacity(0.07))))
             .overlay(Pill().inset(by: 0.5).stroke(N.ink.opacity(hover || flashing ? 0 : 0.14), lineWidth: 1))
             .scaleEffect(flashing ? 1.1 : 1)
@@ -1097,7 +1126,8 @@ struct CornerTag: View {
         .modifier(Beckon(on: m.customizeHint))
         .focusable(false)
         .onHover { hover = $0 }
-        .help("\(corner.title) corner · double-tap runs “\(info.name)”. Click to change.")
+        .help(bare ? "\(corner.place) · click to add a double-tap here."
+                   : "\(corner.place) · double-tap runs “\(info.name)”. Click to change.")
     }
 
     func label(_ info: ActionInfo, _ off: Bool) -> some View {
@@ -1112,7 +1142,7 @@ struct CornerTag: View {
     func menu(_ current: String, _ info: ActionInfo) {
         var choices = Catalog.corner
         if !choices.contains(where: { $0.id == current }) { choices.insert(info, at: 0) }
-        PopupMenu.show([PopItem(title: "\(corner.title) corner · double-tap")] + [.separator] + choices.map { a in
+        PopupMenu.show([PopItem(title: "\(corner.place) · double-tap")] + [.separator] + choices.map { a in
             PopItem(title: a.name, symbol: a.symbol, checked: a.id == current) {
                 withAnimation(Theme.snappy) { m.update { $0.corners[corner.rawValue] = a.id }; m.customizeHint = false }
             }

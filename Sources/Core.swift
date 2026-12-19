@@ -108,7 +108,12 @@ enum DS {
 
 // MARK: - Config
 
-enum Corner: String, CaseIterable { case topLeft, topRight, bottomLeft, bottomRight }
+/// The double-tap spots: the four corners, plus the middle of each side edge (off until someone sets one).
+enum Corner: String, CaseIterable {
+    case topLeft, topRight, bottomLeft, bottomRight, midLeft, midRight
+    static let four: [Corner] = [.topLeft, .topRight, .bottomLeft, .bottomRight]
+    var isMid: Bool { self == .midLeft || self == .midRight }
+}
 enum Edge { case left, right }
 
 struct Config: Codable {
@@ -117,6 +122,8 @@ struct Config: Codable {
         "topRight": "mute",
         "bottomLeft": "lock",
         "bottomRight": "keys:cmd+shift+4",
+        "midLeft": "none",
+        "midRight": "micMute",
     ]
     var leftEdge = "brightness"
     var rightEdge = "volume"
@@ -139,7 +146,8 @@ struct Config: Codable {
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         let def = Config()
-        corners = try c.decodeIfPresent([String: String].self, forKey: .corners) ?? def.corners
+        // A spot added in a later version takes its default in a setup saved before it existed; one set to "none" stays off.
+        corners = def.corners.merging(try c.decodeIfPresent([String: String].self, forKey: .corners) ?? [:]) { _, saved in saved }
         leftEdge = try c.decodeIfPresent(String.self, forKey: .leftEdge) ?? def.leftEdge
         rightEdge = try c.decodeIfPresent(String.self, forKey: .rightEdge) ?? def.rightEdge
         sensitivity = try c.decodeIfPresent(Double.self, forKey: .sensitivity) ?? def.sensitivity
@@ -262,14 +270,18 @@ final class Engine {
             || (c.maxContactLength > 0 && Double(tr.maxMajor) > c.maxContactLength)
     }
 
+    static let midHalf: Float = 0.16 // half the height of a middle spot, as a fraction of the pad
     func cornerOf(_ x: Float, _ y: Float, _ c: Config) -> Corner? {
         let cx = Float(c.cornerSize), cy = Float(min(0.45, c.cornerSize * 1.5)) // pad is wider than tall
         let left = x < cx, right = x > 1 - cx, bottom = y < cy, top = y > 1 - cy
+        let mid = abs(y - 0.5) < Engine.midHalf // the middle of a side edge: clear of both corners
         let corner: Corner? = switch (left, right, top, bottom) {
         case (true, _, true, _): .topLeft
         case (_, true, true, _): .topRight
         case (true, _, _, true): .bottomLeft
         case (_, true, _, true): .bottomRight
+        case (true, _, _, _) where mid: .midLeft
+        case (_, true, _, _) where mid: .midRight
         default: nil
         }
         // A corner set to off is plain trackpad: no haptics, no flash, no swallowed click.
@@ -336,7 +348,8 @@ final class Engine {
                 // Corner touch-down haptics: the finger is still on the glass, so these are felt.
                 if let c = tr.corner, touches.count == 1 {
                     let second = lastTap.map { $0.corner == c && t - $0.t < cfg.doubleTapWindow } ?? false
-                    DispatchQueue.main.async { second ? Haptic.thunk() : Haptic.arm() }
+                    // A middle spot shares its place with the slide: no click on the first touch, or every slide would start with one.
+                    if second || !c.isMid { DispatchQueue.main.async { second ? Haptic.thunk() : Haptic.arm() } }
                 }
             }
         }

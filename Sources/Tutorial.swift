@@ -16,7 +16,8 @@ final class Tutorial: ObservableObject {
 
     enum Step: Equatable {
         case slide(Edge, String)    // an edge and what it controls
-        case corner(Corner, String) // a corner and its action
+        case corner(Corner, String) // a corner (or the middle of an edge) and its action
+        case pick(Corner)           // an empty spot: the person chooses what it does, so they know every spot can change
         case finale                 // the whole map, with the corners that were not practised
     }
     enum Zone { case idle, target, done, past }
@@ -30,35 +31,46 @@ final class Tutorial: ObservableObject {
     @Published var travel = 0.0   // 0…1 of the slide this phase needs
     @Published var muteTaps = 0
     @Published var muted = false
+    @Published var micMuted = false
     @Published var wrong = 0      // bumps when another zone was used: the target shakes
     let fingers = Fingers()
+    let pickAnchor = MenuAnchor() // the + of the pick step: its list hangs from here
     private var panel: KeyPanel?
     private var stray = 0.0
+    private var micAtStart = false
 
     var current: Step { steps.indices.contains(index) ? steps[index] : .finale }
     var isOpen: Bool { panel?.isVisible == true }
     var contentView: NSView? { panel?.contentView } // for snapshots
 
-    /// The steps for this setup: both edges, then mute and screenshot if a corner has them, then the map.
+    /// The steps for this setup: both edges, then mute, screenshot and mute mic if a spot has them,
+    /// then the empty spot to fill, then the map.
     static func plan(_ c: Config) -> [Step] {
         var s: [Step] = []
         if c.leftEdge != "none" { s.append(.slide(.left, c.leftEdge)) }
         if c.rightEdge != "none" { s.append(.slide(.right, c.rightEdge)) }
-        let order: [Corner] = [.topRight, .bottomRight, .topLeft, .bottomLeft]
+        let order: [Corner] = [.topRight, .bottomRight, .topLeft, .bottomLeft, .midRight, .midLeft]
         for action in ["mute", screenshot] {
             if let k = order.first(where: { c.corners[$0.rawValue] == action }) { s.append(.corner(k, action)) }
         }
+        if let k = ([.midRight, .midLeft] + Corner.four).first(where: { c.corners[$0.rawValue] == "micMute" }) { s.append(.corner(k, "micMute")) }
+        if let k = [Corner.midLeft, .midRight].first(where: { (c.corners[$0.rawValue] ?? "none") == "none" }) { s.append(.pick(k)) }
         s.append(.finale)
         return s
     }
 
-    /// Corners that do something but had no step of their own: shown on the last screen.
+    /// Spots that do something but had no step of their own: shown on the last screen.
     var rest: [Corner] {
         let cfg = Settings.config
-        return Corner.allCases.filter { c in
-            (cfg.corners[c.rawValue] ?? "none") != "none" && !steps.contains { if case .corner(c, _) = $0 { true } else { false } }
+        return Corner.allCases.filter { c in (cfg.corners[c.rawValue] ?? "none") != "none" && !steps.contains { Tutorial.step($0, isFor: c) } }
+    }
+    static func step(_ s: Step, isFor c: Corner) -> Bool {
+        switch s {
+        case .corner(c, _), .pick(c): true
+        default: false
         }
     }
+    func picking(_ c: Corner) -> Bool { current == .pick(c) }
 
     func zone(_ match: (Step) -> Bool) -> Zone {
         guard let i = steps.firstIndex(where: match) else { return .idle }
@@ -67,7 +79,7 @@ final class Tutorial: ObservableObject {
         return done ? .done : .target
     }
     func zone(_ e: Edge) -> Zone { zone { if case .slide(e, _) = $0 { true } else { false } } }
-    func zone(_ c: Corner) -> Zone { zone { if case .corner(c, _) = $0 { true } else { false } } }
+    func zone(_ c: Corner) -> Zone { zone { Tutorial.step($0, isFor: c) } }
 
     // MARK: Window
 
@@ -87,8 +99,11 @@ final class Tutorial: ObservableObject {
             Analytics.track("walkthrough_started", ["replay": Settings.config.welcomed])
         }
         steps = Tutorial.plan(Settings.config)
+        if !Model.dryRun, Mic.defaultInput() == nil { steps.removeAll { if case .corner(_, "micMute") = $0 { true } else { false } } }
         index = 0; done = false; phase = .touch; travel = 0; muteTaps = 0; stray = 0
         muted = Model.shared.muted
+        micMuted = Model.dryRun ? false : Mic.muted
+        micAtStart = micMuted
         fingers.points = []
         Shared.tutorial = true
 
@@ -120,6 +135,7 @@ final class Tutorial: ObservableObject {
         }
         panel = p
         Log.write("walkthrough started (\(steps.count) steps)")
+        offerPick()
     }
 
     /// Done or Skip. Either way setup is over. After Done the menu bar panel opens, pointing at its corner labels:
@@ -129,6 +145,8 @@ final class Tutorial: ObservableObject {
         Shared.tutorial = false
         Log.write("walkthrough \(skipped ? "skipped" : "finished") at step \(index + 1) of \(steps.count)")
         if !Model.dryRun { Analytics.track("walkthrough_finished", ["skipped": skipped, "step": index + 1, "steps": steps.count]) }
+        // Left halfway through the mute mic step: the microphone goes back to how it was.
+        if !Model.dryRun, Mic.muted != micAtStart { Mic.setMuted(micAtStart); StatusIcon.refresh() }
         let first = !Model.shared.welcomed
         Model.shared.finishWelcome()
         let p = panel
@@ -190,9 +208,12 @@ final class Tutorial: ObservableObject {
             if current != .finale { wrong += 1 }
             return
         }
-        if a == "mute" {
-            withAnimation(Theme.spring) { muted.toggle(); muteTaps += 1 }
-            if muteTaps >= 2 { complete() } // twice, so the sound ends up as it was
+        if a == "mute" || a == "micMute" {
+            withAnimation(Theme.spring) {
+                if a == "mute" { muted.toggle() } else { micMuted.toggle() }
+                muteTaps += 1
+            }
+            if muteTaps >= 2 { complete() } // twice, so the sound or the microphone ends up as it was
         } else {
             complete()
         }
@@ -203,15 +224,62 @@ final class Tutorial: ObservableObject {
         let i = index
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [weak self] in
             guard let self, Shared.tutorial, self.index == i else { return }
-            withAnimation(Theme.spring) {
-                self.index += 1
-                self.done = false
-                self.phase = .touch
-                self.travel = 0
-                self.muteTaps = 0
-                self.stray = 0
-            }
+            self.advance()
         }
+    }
+
+    private func advance() {
+        withAnimation(Theme.spring) {
+            index += 1
+            done = false
+            phase = .touch
+            travel = 0
+            muteTaps = 0
+            stray = 0
+        }
+        offerPick()
+    }
+
+    // MARK: The empty spot
+
+    /// On the pick step the list opens by itself, once the line under the pad has typed itself.
+    private func offerPick() {
+        guard !Model.dryRun, case .pick = current else { return }
+        let i = index
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, Shared.tutorial, self.index == i, !self.done else { return }
+            self.openPick()
+        }
+    }
+
+    /// The list of actions for the empty spot, hanging from its +.
+    func openPick() {
+        guard Shared.tutorial, !done, case .pick(let c) = current else { return }
+        Log.write("walkthrough: opening the \(c.rawValue) list")
+        NSApp.activate(ignoringOtherApps: true)
+        PopupMenu.show([PopItem(title: "\(c.place) · double-tap")] + [.separator] + Catalog.corner.filter { $0.id != "none" }.map { a in
+            PopItem(title: a.name, symbol: a.symbol) { [weak self] in self?.pick(c, a.id) }
+        }, under: pickAnchor.view)
+    }
+
+    func pick(_ c: Corner, _ id: String) {
+        guard Shared.tutorial, !done, picking(c) else { return }
+        Log.write("walkthrough: \(c.rawValue) set to \(Analytics.kind(id))")
+        withAnimation(Theme.spring) { Model.shared.update { $0.corners[c.rawValue] = id } }
+        complete()
+    }
+
+    /// Debug (--walkthrough-pick): go straight to the empty spot's step.
+    func jumpToPick() {
+        guard let i = steps.firstIndex(where: { if case .pick = $0 { true } else { false } }) else { return }
+        index = i
+        offerPick()
+    }
+
+    /// Not now: the spot stays empty and the walkthrough moves on.
+    func later() {
+        guard Shared.tutorial, !done, case .pick = current else { return }
+        advance()
     }
 }
 
@@ -221,7 +289,7 @@ extension Edge {
     var side: String { self == .left ? "left" : "right" }
 }
 
-/// Just the pad and one line under it.
+/// One line, and the pad under it. The line is on top so a list that drops down from the pad never covers it.
 struct TutorialView: View {
     @EnvironmentObject var t: Tutorial
     @EnvironmentObject var m: Model
@@ -229,7 +297,6 @@ struct TutorialView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            TutorialPad().frame(height: 236)
             HStack(spacing: 10) {
                 Typed(text: line)
                     .font(.system(size: 18, weight: .regular, design: .serif))
@@ -244,12 +311,15 @@ struct TutorialView: View {
                 }
                 if t.current == .finale {
                     InvertButton("DONE →") { t.finish(skipped: false) }
+                } else if case .pick = t.current {
+                    if !t.done { TextButton("LATER") { t.later() }.padding(.trailing, -8) }
                 } else {
                     TextButton("SKIP") { t.finish(skipped: true) }.padding(.trailing, -8)
                 }
             }
             .frame(height: 26)
             .padding(.horizontal, 8)
+            TutorialPad().frame(height: 236)
         }
         .padding(12)
         .frame(width: Self.width)
@@ -274,9 +344,16 @@ struct TutorialView: View {
             if t.done { return "That's mute." }
             if t.muteTaps == 0 { return "Double-tap this corner." }
             return t.muted ? "Muted. Double-tap again." : "Sound's on. Double-tap again."
-        case .corner(_, let action):
+        case .corner(let c, "micMute"):
+            if t.done { return "That's mute mic." }
+            if t.muteTaps == 0 { return c.isMid ? "Double-tap the middle of this edge." : "Double-tap this corner." }
+            return t.micMuted ? "Mic's off. Double-tap again." : "Mic's on. Double-tap again."
+        case .corner(let c, let action):
             if t.done { return "That's \(Catalog.info(action, in: Catalog.corner).name.lowercased())." }
-            return "Double-tap this corner."
+            return c.isMid ? "Double-tap the middle of this edge." : "Double-tap this corner."
+        case .pick(let c):
+            if t.done { return "Yours now: \(Catalog.info(m.config.corners[c.rawValue] ?? "none", in: Catalog.corner).name.lowercased())." }
+            return "This spot is yours. Pick what it does."
         case .finale:
             let cfg = Settings.config
             let names = t.rest.map { Catalog.info(cfg.corners[$0.rawValue] ?? "none", in: Catalog.corner).name.lowercased() }
@@ -342,7 +419,7 @@ struct TutorialPad: View {
                         .position(x: e == .left ? k + ew / 2 : W - k - ew / 2, y: H / 2)
                 }
 
-                ForEach(Corner.allCases, id: \.self) { c in
+                ForEach(Corner.four, id: \.self) { c in
                     let z = t.zone(c)
                     if z == .target || z == .done {
                         corner(z)
@@ -356,6 +433,29 @@ struct TutorialPad: View {
                         p.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: c.alignment)
                             .padding(.horizontal, k + max(ew, cw) + 8)
                             .padding(.vertical, k + (ch - 26) / 2)
+                            .transition(.opacity)
+                    }
+                }
+
+                // The middle of each side edge: a spot to double-tap, or the empty one to fill.
+                let mh = max(60, H * CGFloat(Engine.midHalf) * 2)
+                ForEach([Corner.midLeft, .midRight], id: \.self) { c in
+                    let z = t.zone(c)
+                    if !t.picking(c), z == .target || z == .done {
+                        corner(z)
+                            .frame(width: cw, height: mh)
+                            .modifier(Shake(animatableData: z == .target ? CGFloat(t.wrong) : 0))
+                            .position(x: c.trailing ? W - k - cw / 2 : k + cw / 2, y: H / 2)
+                            .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                    }
+                    if t.picking(c), !t.done {
+                        let off: CGFloat = k + max(ew, cw) + 23
+                        plusButton.position(x: c.trailing ? W - off : off, y: H / 2)
+                            .transition(.opacity.combined(with: .scale(scale: 0.6)))
+                    }
+                    if let p = pill(c) {
+                        p.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: c.alignment)
+                            .padding(.horizontal, k + max(ew, cw) + 8)
                             .transition(.opacity)
                     }
                 }
@@ -396,7 +496,42 @@ struct TutorialPad: View {
             }
             .transition(.opacity.combined(with: .scale(scale: 0.92)))
             .id(d.radial)
+        } else if case .corner(let c, "micMute") = t.current {
+            // The microphone, live: it turns red and slashed the moment the double-tap mutes it.
+            VStack(spacing: 8) {
+                ZStack {
+                    Circle().fill(N.well)
+                    Circle().strokeBorder(t.micMuted ? N.red : N.ink.opacity(t.done ? 0.12 : 0.4), lineWidth: t.micMuted ? 1.6 : 1)
+                    Image(systemName: t.micMuted ? "mic.slash.fill" : "mic.fill")
+                        .font(.system(size: 34, weight: .medium))
+                        .foregroundStyle(t.micMuted ? N.red : N.ink)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .frame(width: 92, height: 92)
+                Text(t.micMuted ? "MIC MUTED" : "MIC ON")
+                    .font(N.mono(9.5, .medium)).tracking(1.1).foregroundStyle(t.micMuted ? N.red : N.dim)
+            }
+            .offset(x: c.isMid ? (c.trailing ? -36 : 36) : 0) // clear of the label beside a middle spot
+            .transition(.opacity.combined(with: .scale(scale: 0.92)))
         }
+    }
+
+    /// The empty spot's +: opens the list of actions.
+    var plusButton: some View {
+        Button { t.openPick() } label: {
+            Image(systemName: "plus").font(.system(size: 11, weight: .bold)).foregroundStyle(N.ink)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(N.ink.opacity(0.08)))
+                .overlay {
+                    Circle().strokeBorder(N.red, lineWidth: 1.6)
+                        .phaseAnimator([1.0, 0.35]) { v, p in v.opacity(still ? 1 : p) } animation: { _ in .easeInOut(duration: 0.8) }
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .background(MenuAnchorView(anchor: t.pickAnchor))
+        .modifier(Shake(animatableData: CGFloat(t.wrong)))
     }
 
     var dial: (title: String, level: Double, radial: Bool)? {
@@ -421,8 +556,8 @@ struct TutorialPad: View {
             }
         case .corner(let c, _):
             return (CGPoint(x: c.trailing ? W - k - cw / 2 : k + cw / 2,
-                            y: c == .topLeft || c == .topRight ? k + ch / 2 : H - k - ch / 2), .doubleTap)
-        case .finale: return nil
+                            y: c.isMid ? H / 2 : (c == .topLeft || c == .topRight ? k + ch / 2 : H - k - ch / 2)), .doubleTap)
+        case .pick, .finale: return nil
         }
     }
 

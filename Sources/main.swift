@@ -3,6 +3,7 @@ import Cocoa
 import SwiftUI
 import ServiceManagement
 import CoreAudio
+import Network
 
 /// Menu bar mark: one solid trackpad tile with a corner bitten out and a dot sitting in that nook.
 /// The nook sits top-right; when a corner fires it jumps to that corner for a moment.
@@ -62,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var tapRetry: Timer?
     var watchdog: Timer?
     var updateTimer: Timer?
+    let net = NWPathMonitor()
 
     /// Quitting Nook must not leave the microphone muted with nothing on screen to say so.
     /// An update is different: the new copy starts straight away and shows the same state.
@@ -139,6 +141,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         watchLifecycle()
         Updater.check()
         updateTimer = Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { _ in Updater.check(); Analytics.daily() }
+        // A Mac that was offline at check time should not wait a day: look again the moment it has a network.
+        net.pathUpdateHandler = { path in
+            if path.status == .satisfied { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Updater.checkIfDue("back online") } }
+        }
+        net.start(queue: .global(qos: .utility))
         // Debug: act as if ALLOW was pressed, to check the system prompt and the notch reminder.
         if CommandLine.arguments.contains("--press-allow") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Model.requestAccessibility() }
@@ -176,7 +183,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Shared.sliding = false
             EventTap.unpin()
         }
-        ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in recover("wake") }
+        ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+            recover("wake")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { Updater.checkIfDue("woke up") } // Wi-Fi needs a moment
+        }
         ws.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { _ in recover("screen wake") }
         ws.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { _ in recover("user switch") }
         DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main) { _ in recover("unlock") }
@@ -617,6 +627,12 @@ if CommandLine.arguments.contains("--test") {
         let ok = Analytics.kind(action) == want && !Analytics.enabled // never sends under --test
         if !ok { failures += 1 }
         print(ok ? "  ok  " : "  FAIL", "\"\(action)\" is reported as \(want)")
+    }
+    do {
+        let ok = !Updater.due(now: 1799, lastAnswer: 0, checking: false) && Updater.due(now: 1800, lastAnswer: 0, checking: false)
+            && !Updater.due(now: 99_999, lastAnswer: 0, checking: true)
+        if !ok { failures += 1 }
+        print(ok ? "  ok  " : "  FAIL", "coming back online checks for an update, at most every half hour and never two at once")
     }
     print("Mic")
     do {

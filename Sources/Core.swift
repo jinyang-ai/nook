@@ -139,7 +139,7 @@ struct Config: Codable {
     var openAtLogin = true         // remembered so the login item survives moving or renaming the app
     var appearance = "system"      // panel look: "system", "light" or "dark"
     var welcomed = false           // first-run welcome shown and dismissed
-    var checkForUpdates = true     // once a day, ask GitHub if a newer release exists
+    var checkForUpdates = true     // ask GitHub if a newer release exists: at launch, daily, and when back online
     var autoUpdate = true          // install a newer release by itself; off = only show a link in the panel
 
     init() {}
@@ -1091,9 +1091,25 @@ enum Analytics {
 
 // MARK: - Update check
 
-/// Once a day, asks GitHub for the latest release.
+/// Asks GitHub for the latest release: at launch, once a day, and whenever the Mac is back online or awake.
 enum Updater {
     static let api = URL(string: "https://api.github.com/repos/jinyang-ai/nook/releases/latest")!
+
+    // When GitHub last answered (wall clock, so sleep counts) and whether a check is in flight. Main thread only.
+    private static var lastAnswer = 0.0, checking = false
+    /// The least time between two checks made because the Mac came back. GitHub allows 60 calls an hour per network.
+    static let rest = 1800.0
+    static func due(now: Double, lastAnswer: Double, checking: Bool) -> Bool { !checking && now - lastAnswer >= rest }
+
+    /// For the moments a Mac that was offline or asleep is back, so it does not wait up to a day for the update:
+    /// checks now, unless GitHub answered within the last half hour or a check is already running.
+    static func checkIfDue(_ why: String) {
+        DispatchQueue.main.async {
+            guard due(now: Date().timeIntervalSince1970, lastAnswer: lastAnswer, checking: checking) else { return }
+            Log.write("update check: \(why)")
+            check()
+        }
+    }
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
 
     /// "1.10" > "1.9"; ignores a leading "v".
@@ -1113,10 +1129,13 @@ enum Updater {
     static func check(then done: ((String) -> Void)? = nil) {
         guard Settings.config.checkForUpdates else { done?("checkForUpdates is off"); return }
         let from = current
+        checking = true
         var req = URLRequest(url: api)
         req.setValue("Nook", forHTTPHeaderField: "User-Agent")
         req.timeoutInterval = 15
         URLSession.shared.dataTask(with: req) { data, _, _ in
+            let answered = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["tag_name"] is String
+            DispatchQueue.main.async { checking = false; if answered { lastAnswer = Date().timeIntervalSince1970 } }
             guard let data, let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let tag = j["tag_name"] as? String, let page = (j["html_url"] as? String).flatMap(URL.init(string:)) else { done?("no release read"); return }
             guard isNewer(tag, than: from) else { done?("up to date (\(from))"); return }

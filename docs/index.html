@@ -249,6 +249,24 @@ h1 i { font-style: normal; color: var(--red); }
 .pick p { margin: 0; padding: 4px 9px 6px; font-size: 11px; color: rgba(255,255,255,.45); border-bottom: 1px solid rgba(255,255,255,.12); white-space: nowrap; }
 .pick button { display: block; width: 100%; margin-top: 3px; padding: 5px 9px; border: 0; border-radius: 6px; background: none; color: inherit; font: 500 13px/1.2 var(--sans); text-align: left; cursor: pointer; white-space: nowrap; }
 .pick button:hover, .pick button:focus-visible { background: #2f7bf6; outline: none; }
+.pick p .bk { display: inline-block; width: auto; margin: -2px 5px -2px -4px; padding: 2px 5px; font-size: 11px; color: inherit; }
+.ai { display: inline-block; width: 12px; height: 12px; flex: none; vertical-align: -2px; }
+.ai svg { display: block; width: 100%; height: 100%; }
+.pick button .ai { width: 15px; height: 15px; margin-right: 7px; vertical-align: -3px; }
+.tag .ai { width: 11px; height: 11px; margin-right: 4px; vertical-align: -2px; }
+.hud .ai { width: 16px; height: 16px; transition: opacity .15s, filter .15s; }
+.hud .ai.off { opacity: .4; filter: grayscale(1); }
+/* The app a spot opens: a small window that comes up on the double-tap and goes away on the next. */
+.appwin { position: absolute; left: 24px; top: 138px; width: 150px; border-radius: 11px; overflow: hidden; z-index: 1; pointer-events: none; color: rgb(var(--f));
+          opacity: 0; transform: translateY(10px) scale(.92); transition: opacity .18s ease-out, transform .22s cubic-bezier(.3, 1.3, .5, 1); }
+.appwin.on { opacity: 1; transform: none; }
+.appwin .bar { display: flex; align-items: center; gap: 4px; padding: 7px 8px; font: 600 10px/1 var(--sans); }
+.appwin .bar i { width: 6px; height: 6px; border-radius: 50%; background: rgba(var(--f), .28); }
+.appwin .bar b { margin-left: 5px; opacity: .85; }
+.appwin .body { padding: 4px 9px 12px; display: grid; gap: 6px; }
+.appwin .body u { height: 4px; border-radius: 2px; background: rgba(var(--f), .16); }
+.appwin .body u:nth-child(2) { width: 78%; } .appwin .body u:nth-child(3) { width: 52%; }
+@media (max-width: 980px) { .appwin { display: none; } } /* no room beside the trackpad: the notch says it */
 @keyframes pickin { from { opacity: 0; transform: scale(calc(var(--padk, 1) * .94)); } }
 .finger { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; pointer-events: none;
           background: radial-gradient(circle at 40% 35%, rgba(255,255,255,.95), rgba(225,225,230,.8));
@@ -542,6 +560,7 @@ footer span:last-child { display: flex; gap: 20px; }
           <div class="eq" id="eq"><i></i><i></i><i></i><i></i></div>
         </div>
         <div class="sel" id="sel"></div>
+        <div class="appwin glass" id="appwin" aria-hidden="true"><div class="bar"><i></i><i></i><i></i><b id="appname"></b></div><div class="body"><u></u><u></u><u></u></div></div>
         <div class="pwrap open" id="pwrap">
           <div class="np" id="np" data-theme="dark" data-mode="auto">
             <div class="np-head">
@@ -605,8 +624,13 @@ footer span:last-child { display: flex; gap: 20px; }
         </div>
         <button class="plus" id="plus" aria-label="Pick what a double-tap on the middle of the left edge does">+</button>
         <div class="pick" id="pick" hidden>
-          <p>Middle left edge · double-tap</p>
-          <button data-p="next">Next track</button><button data-p="prev">Previous track</button><button data-p="mission">Mission Control</button>
+          <div id="pickmain">
+            <p>Middle left edge · double-tap</p>
+            <button data-p="next">Next track</button><button data-p="prev">Previous track</button><button data-p="mission">Mission Control</button><button data-p="app">Open app…</button>
+          </div>
+          <div id="pickapps" hidden>
+            <p><button class="bk" id="pickback" aria-label="Back to the list">←</button>Open app</p>
+          </div>
         </div>
       </div>
       <div class="hint" id="hint">Try it: <b>double-tap a corner</b> or <b>drag an edge</b></div>
@@ -741,6 +765,11 @@ function textHUD(glyph, text) {
   hudrow.innerHTML = `<div class="glyph">${dots}</div><div class="txt">${text}</div>`;
   hudShow();
 }
+function appHUD(app, open) { // an app's own icon in place of the dot glyph; dimmed when it was put away
+  hudMode = "text";
+  hudrow.innerHTML = `<span class="ai${open ? "" : " off"}">${app.svg}</span><div class="txt">${(open ? "" : "HID ") + app.name.toUpperCase()}</div>`;
+  hudShow();
+}
 function stretch(x) { // rubber-band when a slide pushes past 0% or 100%
   hud.classList.toggle("pull", x > 0);
   hud.style.setProperty("--st", x);
@@ -865,11 +894,12 @@ const TOUR = [
   { c: "mr", say: "to unmute it", ok: () => !S.mic },
   { c: "ml", pick: true, html: "this one's yours<br>pick what it does" }, // the empty spot: the visitor chooses, so they know every spot can change
   { c: "ml", say: "to try it" },
+  { c: "ml", say: "to hide it", skip: () => !S.app, ok: () => !S.appOpen }, // an app: the same double-tap puts it away
   { c: "bl", say: "to lock the screen" },
 ];
 let tourAt = 0, tourBusy = false, pickT;
 function tourShow() {
-  while (TOUR[tourAt] && TOUR[tourAt].pick && S.pick) tourAt++; // already filled it on their own
+  while (TOUR[tourAt] && ((TOUR[tourAt].pick && S.pick) || (TOUR[tourAt].skip && TOUR[tourAt].skip()))) tourAt++; // already filled it on their own, or nothing to hide
   const t = TOUR[tourAt];
   note.hidden = !t;
   if (t) { note.dataset.c = t.c; $("notep").innerHTML = t.html || "tap here twice<br>" + t.say; }
@@ -895,20 +925,40 @@ const PICKS = {
   prev: { name: "Previous track", glyph: "prev", hud: "PREVIOUS" },
   mission: { name: "Mission Control", glyph: "mission", hud: "MISSION CONTROL" },
 };
-function openPick(open) { pickEl.hidden = !open || !!S.pick; }
-function setPick(id) {
-  S.pick = id; openPick(false); plus.hidden = true; buzz(12);
-  zones.ml.classList.add("set"); zones.ml.firstElementChild.textContent = PICKS[id].name; pad.classList.add("mlset");
+// "Open app…": a few stand-ins for the apps on a Mac. In the app this is the list of everything installed.
+const tile = (bg, mark) => `<svg viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="${bg}"/>${mark}</svg>`;
+const APPS = {
+  notes: { name: "Notes", svg: tile("#f6c945", '<path d="M4 6h8M4 8.5h8M4 11h5" stroke="rgba(0,0,0,.5)" stroke-width="1.1" stroke-linecap="round"/>') },
+  calendar: { name: "Calendar", svg: tile("#fff", '<path d="M0 4a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v1.6H0z" fill="#f0473c"/><path d="M4.5 8.6h7M4.5 11.2h4.5" stroke="#3a3a3c" stroke-width="1.2" stroke-linecap="round"/>') },
+  music: { name: "Music", svg: tile("#f43f5e", '<path d="M6.6 4.7v5.1a1.5 1.5 0 1 1-1-1.4V3.9l5.4-1.1v5.9a1.5 1.5 0 1 1-1-1.4V4z" fill="#fff"/>') },
+  mail: { name: "Mail", svg: tile("#2f86f6", '<rect x="3" y="4.6" width="10" height="6.8" rx="1.3" fill="none" stroke="#fff" stroke-width="1.1"/><path d="M3.4 5.3 8 8.7l4.6-3.4" fill="none" stroke="#fff" stroke-width="1.1" stroke-linejoin="round"/>') },
+};
+const pickMain = $("pickmain"), pickApps = $("pickapps"), appwin = $("appwin");
+pickApps.insertAdjacentHTML("beforeend", Object.entries(APPS).map(([id, a]) => `<button data-a="${id}"><span class="ai">${a.svg}</span>${a.name}</button>`).join(""));
+function pickPage(apps) { pickMain.hidden = apps; pickApps.hidden = !apps; }
+function openPick(open) { pickEl.hidden = !open || !!S.pick; pickPage(false); }
+function setPick(id, app) {
+  S.pick = id; S.app = app || null; S.appOpen = false; openPick(false); plus.hidden = true; buzz(12);
+  const name = app ? APPS[app].name : PICKS[id].name;
+  if (app) $("appname").textContent = name;
+  zones.ml.classList.add("set"); zones.ml.firstElementChild.textContent = name; pad.classList.add("mlset");
   const tag = np.querySelector('.tag[data-c="ml"]');
   tag.classList.remove("bare");
-  tag.innerHTML = `<span class="ar">←</span>${PICKS[id].name.toUpperCase()}`; tag.append(np.querySelector(".tag svg").cloneNode(true));
+  tag.innerHTML = `<span class="ar">←</span>${app ? `<span class="ai">${APPS[app].svg}</span>` : ""}${name.toUpperCase()}`; tag.append(np.querySelector('.tag:not([data-c="ml"]) > svg').cloneNode(true));
   tag.classList.add("flash"); setTimeout(() => tag.classList.remove("flash"), 700);
   const t = TOUR[tourAt];
   if (t && t.pick && !tourBusy) tourNext();
 }
 [plus, pickEl].forEach(el => ["pointerdown", "pointermove", "pointerup"].forEach(ev => el.addEventListener(ev, e => e.stopPropagation()))); // not a touch on the trackpad
 plus.addEventListener("click", () => { userActed(); openPick(pickEl.hidden); });
-pickEl.addEventListener("click", e => { const b = e.target.closest("button[data-p]"); if (b) { userActed(); setPick(b.dataset.p); } });
+pickEl.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  userActed();
+  if (b.id === "pickback") pickPage(false);
+  else if (b.dataset.p === "app") pickPage(true); // any app: a second list, as in the app
+  else if (b.dataset.a) setPick("app", b.dataset.a);
+  else if (b.dataset.p) setPick(b.dataset.p);
+});
 addEventListener("pointerdown", e => { if (!pickEl.hidden && !e.target.closest("#pick, #plus")) openPick(false); }, true);
 new ResizeObserver(() => pad.style.setProperty("--padk", (pad.offsetHeight / 250).toFixed(3))).observe($("pad"));
 function detent(from, to) { // a click through the trackpad at every 10%, a firm knock at the ends
@@ -930,7 +980,12 @@ const actions = {
   bl() { veil.classList.add("on"); setTimeout(() => veil.classList.remove("on"), 1300); },
   br() { textHUD("shot", "SCREENSHOT"); sel.classList.remove("go"); void sel.offsetWidth; sel.classList.add("go"); },
   mr() { S.mic = !S.mic; textHUD(S.mic ? "micoff" : "mic", S.mic ? "MIC MUTED" : "MIC ON"); },
-  ml() { const p = PICKS[S.pick]; if (p) textHUD(p.glyph, p.hud); },
+  ml() {
+    if (S.app) { // as in the app: the double-tap opens it, and with it in front the same double-tap hides it
+      S.appOpen = !S.appOpen; appwin.classList.toggle("on", S.appOpen);
+      appHUD(APPS[S.app], S.appOpen);
+    } else { const p = PICKS[S.pick]; if (p) textHUD(p.glyph, p.hud); }
+  },
 };
 function fire(z) {
   buzz(20);

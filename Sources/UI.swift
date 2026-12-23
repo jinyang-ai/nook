@@ -102,6 +102,7 @@ enum Catalog {
         if let a = list.first(where: { $0.id == id }) { return a }
         if id.hasPrefix("keys:") { return .init(id: id, name: String(id.dropFirst(5)), symbol: "command") }
         if id.hasPrefix("shell:") { return .init(id: id, name: "Shell command", symbol: "terminal") }
+        if id.hasPrefix(Wheel.prefix) { return .init(id: id, name: "App wheel", symbol: "circle.grid.cross") }
         if let app = Actions.appName(id) { return .init(id: id, name: "Open \(app)", symbol: "arrow.up.forward.app") }
         if id.hasPrefix("open:") { return .init(id: id, name: "Open link", symbol: "arrow.up.forward.app") }
         return .init(id: id, name: id, symbol: "questionmark.circle")
@@ -364,6 +365,7 @@ struct AppList: View {
     @ObservedObject private var p = Model.shared.picker
     let corner: Corner
     var compact = false               // in the walkthrough's small window: no big title, no Finder fallback
+    var slot: Wheel.Slot? = nil       // choosing for one slot of the spot's wheel, not for the spot itself
     let onPick: (String) -> Void      // gets the action to store for the spot
     let onBack: () -> Void
     @State private var shelf = AppEntry.Shelf()
@@ -427,15 +429,18 @@ struct AppList: View {
     }
 
     var body: some View {
-        let chosen = AppRef.find(m.config.corners[corner.rawValue] ?? "none")?.url.map { AppRef.real($0.path) }
+        // The dot marks the app being replaced: the spot's own, or the one in the wheel's slot.
+        let current = slot.map { m.wheelDraft[$0] ?? "none" } ?? (m.config.corners[corner.rawValue] ?? "none")
+        let chosen = AppRef.find(current)?.url.map { AppRef.real($0.path) }
         VStack(alignment: .leading, spacing: compact ? 9 : 14) {
             HStack(alignment: .center) {
                 if compact {
                     Text("OPEN APP · \(corner.place.uppercased())").font(N.mono(9.5, .medium)).tracking(1.2).foregroundStyle(N.dim)
                 } else {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Open app").font(.system(size: 24, weight: .regular, design: .serif))
-                        Text("\(corner.place.uppercased()) · DOUBLE-TAP").font(N.mono(9.5)).tracking(1.2).foregroundStyle(N.dim)
+                        Text(slot == nil ? "Open app" : "App wheel").font(.system(size: 24, weight: .regular, design: .serif))
+                        Text("\(corner.place.uppercased()) · \(slot.map { $0.name.uppercased() + " SLOT" } ?? "DOUBLE-TAP")")
+                            .font(N.mono(9.5)).tracking(1.2).foregroundStyle(N.dim)
                     }
                 }
                 Spacer()
@@ -801,6 +806,11 @@ final class Model: ObservableObject {
     var pickerCount: Int { get { picker.count } set { picker.count = newValue } }
     @Published var pickerSeed = "" // a search typed for the person: only snapshots do
     @Published var dropSpot: Corner? // an app is being dragged over the trackpad: the spot it would land on
+    @Published var wheeling: Corner?      // the spot whose app wheel is being set up: the panel shows its page
+    @Published var wheelDraft = Wheel()   // that wheel as the page shows it
+    @Published var wheelSlot: Wheel.Slot? // the slot of it an app is being chosen for, in the list of apps
+    var wheelOrigin = "none"              // what the spot did when its page was opened
+    @Published var wheelSeed: Wheel.Slot? // a slot pointed at for the person: only snapshots do
     func pickerMove(_ by: Int) { picker.move(by) }
     @Published var customizeHint = false // just after the walkthrough: the panel points at its corner labels
     @Published var accessibility = AXIsProcessTrusted()
@@ -1085,11 +1095,22 @@ struct PanelView: View {
         .frame(width: Self.width)
         .background(background)
         .overlay {
+            if let c = m.wheeling {
+                WheelPage(corner: c).background(background).transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .overlay {
             if let c = m.picking {
-                AppList(corner: c, onPick: { action in
+                // For a slot of the spot's wheel, the app goes into the slot and the wheel's page is underneath again.
+                let slot = m.wheeling == c ? m.wheelSlot : nil
+                AppList(corner: c, slot: slot, onPick: { action in
+                    if let slot {
+                        withAnimation(Theme.snappy) { m.setWheel(slot, action); m.picking = nil; m.wheelSlot = nil }
+                        return
+                    }
                     withAnimation(Theme.snappy) { m.update { $0.corners[c.rawValue] = action }; m.customizeHint = false; m.picking = nil }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { m.flashCorner(c) } // the spot it landed on lights up
-                }, onBack: { m.picking = nil })
+                }, onBack: { m.picking = nil; m.wheelSlot = nil })
                 .background(background).transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
@@ -1099,6 +1120,7 @@ struct PanelView: View {
         .focusEffectDisabled() // no keyboard focus rings on the chips
         .animation(Theme.spring, value: issue)
         .animation(Theme.snappy, value: m.picking)
+        .animation(Theme.snappy, value: m.wheeling)
         .animation(Theme.spring, value: m.welcomed)
         .animation(Theme.spring, value: m.enabled)
     }
@@ -1747,7 +1769,7 @@ extension Corner {
 struct SpotDrop: DropDelegate {
     let size: CGSize
     let m: Model
-    func validateDrop(info: DropInfo) -> Bool { m.picking == nil && info.hasItemsConforming(to: [UTType.fileURL]) }
+    func validateDrop(info: DropInfo) -> Bool { m.picking == nil && m.wheeling == nil && info.hasItemsConforming(to: [UTType.fileURL]) }
     func dropEntered(info: DropInfo) { m.dropSpot = Corner.nearest(info.location, in: size) }
     func dropUpdated(info: DropInfo) -> DropProposal? {
         let c = Corner.nearest(info.location, in: size)
@@ -1785,10 +1807,20 @@ struct CornerTag: View {
         let bare = off && corner.isMid // a middle spot nobody has set: just a quiet plus
         let aimed = m.dropSpot == corner // an app is being dragged over this spot
         let lit = hover || aimed
+        let wheel = Wheel(action: current)
         Button { taps += 1; menu(current, info) } label: {
             HStack(spacing: 5) {
                 if bare {
                     Image(systemName: "plus").font(.system(size: 8, weight: .bold)).opacity(0.75)
+                } else if let wheel, !wheel.isEmpty {
+                    // A wheel is its apps' icons and no words. Where the label is narrow (a wide edge strip beside it),
+                    // the arrow goes first, then the icons shrink, then the chevron goes.
+                    ViewThatFits(in: .horizontal) {
+                        wheelLabel(wheel, side: 13, arrow: true, chevron: true)
+                        wheelLabel(wheel, side: 13, arrow: false, chevron: true)
+                        wheelLabel(wheel, side: 11, arrow: false, chevron: true)
+                        wheelLabel(wheel, side: 11, arrow: false, chevron: false)
+                    }
                 } else {
                     if corner.trailing { label(info, off, current) }
                     Image(systemName: corner.arrow).font(.system(size: 7.5, weight: .bold)).opacity(0.6)
@@ -1826,16 +1858,35 @@ struct CornerTag: View {
         }
     }
 
+    func wheelLabel(_ wheel: Wheel, side: CGFloat, arrow: Bool, chevron: Bool) -> some View {
+        HStack(spacing: 5) {
+            if arrow, !corner.trailing { Image(systemName: corner.arrow).font(.system(size: 7.5, weight: .bold)).opacity(0.6) }
+            HStack(spacing: 4) {
+                WheelIcons(wheel: wheel, side: side)
+                if chevron { Image(systemName: "chevron.down").font(.system(size: 6.5, weight: .heavy)).opacity(0.55) }
+            }
+            if arrow, corner.trailing { Image(systemName: corner.arrow).font(.system(size: 7.5, weight: .bold)).opacity(0.6) }
+        }
+        .fixedSize()
+    }
+
     func menu(_ current: String, _ info: ActionInfo) {
         let set = { (id: String) in withAnimation(Theme.snappy) { m.update { $0.corners[corner.rawValue] = id }; m.customizeHint = false } }
-        let app = Actions.appName(current)
+        let app = Actions.appName(current), wheel = Wheel(action: current)
         var choices = Catalog.corner
-        if app == nil, !choices.contains(where: { $0.id == current }) { choices.insert(info, at: 0) }
+        if app == nil, wheel == nil, !choices.contains(where: { $0.id == current }) { choices.insert(info, at: 0) }
         var items = choices.map { a in PopItem(title: a.name, symbol: a.symbol, checked: a.id == current) { set(a.id) } }
         // Any app on this Mac: the item names the one chosen, and picking it again changes it.
         items.insert(PopItem(title: app.map { "Open \($0)…" } ?? "Open app…", symbol: "arrow.up.forward.app", checked: app != nil) {
             m.picking = corner
         }, at: max(items.count - 1, 0)) // just above Nothing
+        // Up to four apps on the spot, picked from a dial: right under "Open app…".
+        // Not out yet: only on a Mac where it was switched on by hand (Flags), or on a spot that already holds a wheel.
+        if Flags.appWheel || wheel != nil {
+            items.insert(PopItem(title: "App wheel…", symbol: "circle.grid.cross", checked: wheel != nil) {
+                withAnimation(Theme.snappy) { m.startWheel(corner) }
+            }, at: max(items.count - 1, 0))
+        }
         PopupMenu.show([PopItem(title: "\(corner.place) · double-tap")] + [.separator] + items)
     }
 }
@@ -2168,6 +2219,8 @@ final class PanelController {
             NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
                 // Esc in the list of apps or in the Mac's file picker is theirs: it goes back a step, not out.
                 guard e.keyCode == 53, !AppPicker.showing, Model.shared.picking == nil else { return e }
+                // On a wheel's page Esc goes back to the map, as the Back button does; from the map it closes the panel.
+                if Model.shared.wheeling != nil { Model.shared.wheeling = nil; return nil }
                 self?.close()
                 return nil
             } as Any,
@@ -2204,6 +2257,8 @@ final class PanelController {
             self?.panel.orderOut(nil)
             Model.shared.panelShown = false // resets the entrance animations for next time
             Model.shared.picking = nil
+            Model.shared.wheeling = nil
+            Model.shared.wheelSlot = nil
             Model.shared.dropSpot = nil
             Model.shared.customizeHint = false
         }

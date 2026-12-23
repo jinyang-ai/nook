@@ -239,6 +239,12 @@ enum Shared {
         get { lock.lock(); defer { lock.unlock() }; return _lastCornerTap }
         set { lock.lock(); _lastCornerTap = newValue; lock.unlock() }
     }
+    private static var _dial: (spot: Corner?, at: Double)?
+    /// Set while an app wheel's dial is on screen: the spot that opened it, and when. Every other gesture waits until it is gone.
+    static var dial: (spot: Corner?, at: Double)? {
+        get { lock.lock(); defer { lock.unlock() }; return _dial }
+        set { lock.lock(); _dial = newValue; lock.unlock() }
+    }
 }
 
 // MARK: - Gesture engine (one per trackpad)
@@ -333,9 +339,13 @@ final class Engine {
                 if tr.blocked != nil { tr.edge = nil; tr.corner = nil }
                 tracks[tc.id] = tr
             } else {
-                let edge = edgeOf(tc.x, cfg)
+                // With an app wheel's dial on screen only its own spot still listens (a double-tap there closes it): no slides, no other spots.
+                let dial = Shared.dial
+                let edge = dial == nil ? edgeOf(tc.x, cfg) : nil
+                var corner = cornerOf(tc.x, tc.y, cfg)
+                if let dial, corner != dial.spot { corner = nil }
                 var tr = Track(startX: tc.x, startY: tc.y, startT: t,
-                               corner: cornerOf(tc.x, tc.y, cfg), edge: edge,
+                               corner: corner, edge: edge,
                                anchor: edge != nil ? CGEvent(source: nil)?.location : nil,
                                maxSize: tc.size, maxMajor: tc.major)
                 if (tr.edge != nil || tr.corner != nil), t - Shared.lastKey < cfg.typingGuard {
@@ -369,7 +379,7 @@ final class Engine {
             slide?.lastY = smoothed
             if d != 0 { Actions.slide(s.edge, delta: Double(d) * cfg.sensitivity, cfg) }
         } else if touches.count == 1, peakFingers == 1, let tc = touches.first,
-                  let tr = tracks[tc.id], let edge = tr.edge {
+                  let tr = tracks[tc.id], let edge = tr.edge, Shared.dial == nil {
             let dy = tc.y - tr.startY, dx = tc.x - tr.startX
             if t - Shared.lastKey < cfg.typingGuard {
                 tracks[tc.id]?.blocked = "typing"; tracks[tc.id]?.edge = nil
@@ -522,6 +532,7 @@ final class TouchListener {
         let engine = engines[key] ?? Engine()
         engines[key] = engine
         engine.frame(touches, cfg: Settings.config)
+        WheelSlide.frame(touches, device: key, at: now())
         if Shared.tutorial {
             let points = touches.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }
             DispatchQueue.main.async { Tutorial.shared.touches(points) }
@@ -559,7 +570,7 @@ enum Actions {
         if let sink { sink("corner \(c.rawValue)"); return }
         let action = cfg.corners[c.rawValue] ?? "none"
         Log.write("double tap \(c.rawValue) -> \(Analytics.kind(action)) (accessibility: \(AXIsProcessTrusted()))")
-        DispatchQueue.main.async { run(action) }
+        DispatchQueue.main.async { run(action, from: c) }
     }
 
     static let needsAccessibility: Set<String> = ["playPause", "next", "previous", "lock"]
@@ -567,7 +578,37 @@ enum Actions {
     /// The app a spot opens, by the name Finder shows. Nil for anything else (a link, a file, a preset).
     static func appName(_ action: String) -> String? { AppRef.find(action)?.name }
 
-    static func run(_ a: String) {
+    /// Dry runs and tests set this to hear which app would be opened, instead of opening it.
+    nonisolated(unsafe) static var opener: ((String) -> Void)?
+
+    /// Opens the app, or brings it forward when it is already open. It never hides it and says nothing in the notch,
+    /// unless the app is gone. For an app picked from a wheel: the dial has already shown which one.
+    static func open(app action: String) {
+        if let opener { opener(action); return }
+        guard let app = AppRef.find(action) else { return }
+        guard let url = app.url else {
+            HUD.shared.show(symbol: "questionmark.app", text: "Can't find \(app.name)")
+            return
+        }
+        NSWorkspace.shared.openApplication(at: url, configuration: .init()) // already open: comes to the front
+    }
+
+    static func run(_ a: String, from spot: Corner? = nil) {
+        if let wheel = Wheel(action: a) {
+            let dial = WheelDial.shared
+            if dial.isUp { dial.close("double-tap"); return } // the same double-tap puts it away
+            // With tap-to-click on and corner clicks let through, the first tap of that double-tap is a click outside
+            // the dial and has just closed it: this is still the closing double-tap, not a new one.
+            if now() - dial.clickClosedAt < 0.7 { return }
+            // The dial takes the arrow keys away from the app in front, and only the event tap can do that.
+            guard EventTap.tap != nil else {
+                HUD.shared.show(symbol: "lock.trianglebadge.exclamationmark", text: "Allow Accessibility to use this")
+                return
+            }
+            Analytics.count("corner_" + Analytics.kind(a))
+            dial.open(wheel, from: spot)
+            return
+        }
         if !a.isEmpty, a != "none" { Analytics.count("corner_" + Analytics.kind(a)) }
         if (needsAccessibility.contains(a) || a.hasPrefix("keys:")) && !AXIsProcessTrusted() {
             HUD.shared.show(symbol: "lock.trianglebadge.exclamationmark", text: "Allow Accessibility to use this")
@@ -649,8 +690,13 @@ enum AppRef {
     }
 
     /// Where the app is now and what it is called; nil when the action is not an app. A missing app keeps its last name.
+    /// True for an action that opens an app, going by how it is written alone: nothing on disk is looked at.
+    static func isApp(_ action: String) -> Bool {
+        action.hasPrefix("app:") || (action.hasPrefix("open:") && action.hasSuffix(".app") && !action.contains("://"))
+    }
+
     static func find(_ action: String) -> Found? {
-        guard action.hasPrefix("app:") || (action.hasPrefix("open:") && action.hasSuffix(".app") && !action.contains("://")) else { return nil }
+        guard isApp(action) else { return nil }
         if let (hit, at) = cache[action], Date().timeIntervalSince(at) < 3 { return hit }
         let found: Found
         if action.hasPrefix("app:") {
@@ -677,27 +723,30 @@ enum AppRef {
         UserDefaults.standard.set(names, forKey: "appNames")
     }
 
-    static func icon(_ path: String) -> NSImage {
-        if let i = icons.object(forKey: path as NSString) { return i }
+    /// `px` is the side it is drawn at: 64 does for a row in a list, the dial shows its apps larger. `grey` is the
+    /// icon without its colour, for the apps on the dial that are not the one pointed at.
+    static func icon(_ path: String, px: Int = 64, grey: Bool = false) -> NSImage {
+        let key = (px == 64 && !grey ? path : "\(px)\(grey ? "g" : ""):" + path) as NSString
+        if let i = icons.object(forKey: key) { return i }
         // The Mac hands back an icon in every size up to 1024. It is drawn once, small, so a list of them scrolls freely.
-        let full = NSWorkspace.shared.icon(forFile: path), px = 64
+        let full = NSWorkspace.shared.icon(forFile: path)
         var small = full
-        if let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                                      isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+        if let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8, samplesPerPixel: grey ? 2 : 4, hasAlpha: true,
+                                      isPlanar: false, colorSpaceName: grey ? .deviceWhite : .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
            let ctx = NSGraphicsContext(bitmapImageRep: rep) {
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = ctx
             ctx.imageInterpolation = .high
             full.draw(in: NSRect(x: 0, y: 0, width: px, height: px), from: .zero, operation: .copy, fraction: 1)
             NSGraphicsContext.restoreGraphicsState()
-            small = NSImage(size: NSSize(width: 32, height: 32))
+            small = NSImage(size: NSSize(width: px / 2, height: px / 2))
             small.addRepresentation(rep)
         }
-        icons.setObject(small, forKey: path as NSString)
+        icons.setObject(small, forKey: key)
         return small
     }
     /// The icon for a spot's action, when it is an app that is still there.
-    static func icon(for action: String) -> NSImage? { find(action)?.url.map { icon($0.path) } }
+    static func icon(for action: String, px: Int = 64, grey: Bool = false) -> NSImage? { find(action)?.url.map { icon($0.path, px: px, grey: grey) } }
 
     static func same(_ running: NSRunningApplication, _ url: URL) -> Bool {
         if let id = running.bundleIdentifier, let other = Bundle(url: url)?.bundleIdentifier { return id == other }
@@ -1045,7 +1094,7 @@ enum EventTap {
 
     static func install() -> Bool {
         if tap != nil { return true }
-        let types: [CGEventType] = [.mouseMoved, .leftMouseDragged, .leftMouseDown, .leftMouseUp, .keyDown]
+        let types: [CGEventType] = [.mouseMoved, .leftMouseDragged, .leftMouseDown, .leftMouseUp, .keyDown, .keyUp]
         let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
         guard let t = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
                                         eventsOfInterest: mask, callback: tapCallback, userInfo: nil) else { return false }
@@ -1063,11 +1112,17 @@ let tapCallback: CGEventTapCallBack = { _, type, event, _ in
         if let t = EventTap.tap { CGEvent.tapEnable(tap: t, enable: true) }
     case .keyDown:
         Shared.lastKey = now()
+        // While an app wheel's dial is up, the arrows, Return, Space and Esc are its own: the app in front never sees them.
+        if WheelDial.shared.key(event.getIntegerValueField(.keyboardEventKeycode), flags: event.flags,
+                                repeating: event.getIntegerValueField(.keyboardEventAutorepeat) != 0) { return nil }
+    case .keyUp:
+        if WheelDial.shared.keyUp(event.getIntegerValueField(.keyboardEventKeycode)) { return nil } // its press was taken: so is its release
     case .mouseMoved, .leftMouseDragged:
         if Shared.sliding {
             if let p = EventTap.pinned { CGWarpMouseCursorPosition(p) }
             return nil
         }
+        if type == .mouseMoved { WheelDial.shared.pointerMoved() }
     case .leftMouseDown:
         if Settings.config.swallowCornerClicks, now() - Shared.lastCornerTap < 0.2 {
             EventTap.swallowUp = true
@@ -1120,11 +1175,12 @@ enum Analytics {
         return id
     }()
 
-    /// The name an action is reported under. A custom shortcut or shell command is "keys" or "shell", an app is "app": what
-    /// follows the colon (the keys, the command, which app) never leaves the Mac, and neither does any name Nook does not ship.
+    /// The name an action is reported under. A custom shortcut or shell command is "keys" or "shell", an app is "app", a wheel
+    /// of apps is "wheel": what follows the colon (the keys, the command, which apps) never leaves the Mac, and neither does
+    /// any name Nook does not ship.
     static func kind(_ action: String) -> String {
         let name = action.split(separator: ":", maxSplits: 1).first.map(String.init) ?? ""
-        return ["mute", "micMute", "playPause", "next", "previous", "lock", "missionControl", "keys", "shell", "open", "app",
+        return ["mute", "micMute", "playPause", "next", "previous", "lock", "missionControl", "keys", "shell", "open", "app", "wheel",
                 "volume", "brightness", "none"].contains(name) ? name : "other"
     }
 
@@ -1197,6 +1253,14 @@ enum Analytics {
 }
 
 // MARK: - Update check
+
+/// Features that are built but not out. Each is off on every Mac, shows nowhere in the app and is in no saved setup,
+/// until it is switched on by hand on one Mac: `defaults write local.aj.trackpadcorners <name> -bool true`, then reopen Nook.
+enum Flags {
+    static func on(_ name: String, in d: UserDefaults = .standard) -> Bool { d.bool(forKey: name) }
+    /// The app wheel: up to four apps on a spot, picked from a dial.
+    static var appWheel: Bool { on("appWheel") }
+}
 
 /// Asks GitHub for the latest release: at launch, once a day, and whenever the Mac is back online or awake.
 /// What each release changed that a person would notice, oldest first. A release with nothing to see

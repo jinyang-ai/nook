@@ -302,6 +302,102 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 // MARK: - Debug flags
 
+/// A wheel of apps every Mac has, for snapshots and dry runs: Calculator up, Safari right, Music down, Notes left.
+/// --three leaves the left slot empty; --missing puts an app that is not on this Mac in the down slot.
+func sampleWheel() -> Wheel {
+    var w = Wheel(["app:com.apple.calculator", "app:com.apple.Safari", "app:com.apple.Music", "app:com.apple.Notes"])
+    if CommandLine.arguments.contains("--three") { w[.left] = nil }
+    if CommandLine.arguments.contains("--missing") { w[.down] = "app:com.example.gone.Flowstate" }
+    return w
+}
+
+if let i = CommandLine.arguments.firstIndex(of: "--render-wheel"), i + 1 < CommandLine.arguments.count {
+    // The real dial, in its real window in the middle of the screen, saved as a PNG; then it quits. Nothing is opened.
+    // --point up|right|down|left moves it there first; --three and --missing change the wheel.
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    Log.muted = true
+    WheelDial.quiet = true
+    WheelDial.posing = true
+    Actions.opener = { _ in }
+    let dial = WheelDial.shared
+    dial.open(sampleWheel(), from: nil, on: NSScreen.screens.max { $0.backingScaleFactor < $1.backingScaleFactor }) // the sharpest screen
+    if let j = CommandLine.arguments.firstIndex(of: "--point"), j + 1 < CommandLine.arguments.count, let slot = Wheel.Slot(name: CommandLine.arguments[j + 1]) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { dial.feed(.hover(slot)) }
+    }
+    let out = CommandLine.arguments[i + 1]
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+        guard let v = dial.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { print("no dial window"); exit(1) }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        // The window is clear around the disc, but a view drawn into a picture this way comes out on white. So the disc
+        // alone is cut out and set on a plain grey, where its edge can be judged.
+        let pad = 20, k = rep.pixelsWide / max(Int(v.bounds.width), 1)
+        let w = rep.pixelsWide + 2 * pad * k, h = rep.pixelsHigh + 2 * pad * k
+        let canvas = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                      isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: canvas)
+        NSColor(white: 0.42, alpha: 1).setFill()
+        NSRect(x: 0, y: 0, width: w, height: h).fill()
+        let disc = NSRect(x: pad * k, y: pad * k, width: rep.pixelsWide, height: rep.pixelsHigh)
+        NSBezierPath(ovalIn: disc).addClip()
+        rep.draw(in: disc)
+        NSGraphicsContext.restoreGraphicsState()
+        try! canvas.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))
+        print("dial up=\(dial.isUp) pointed=\(dial.pointed?.name ?? "-") frame=\(v.window?.frame ?? .zero) level=\(v.window?.level.rawValue ?? -1)",
+              "key=\(v.window?.isKeyWindow ?? false) nook active=\(NSApp.isActive)")
+        exit(0)
+    }
+    app.run()
+}
+
+if let i = CommandLine.arguments.firstIndex(of: "--wheel-keys"), i + 1 < CommandLine.arguments.count {
+    // A dry run of the dial with no window: feeds it keys the way the event tap does, a third of a second apart, and
+    // prints what it does with each. No app is opened. Keys: up right down left return space esc, any other key by its
+    // name ("a", "tab"); "tap" is the spot's double-tap again; "wait" lets the dial's patience run out.
+    _ = NSApplication.shared
+    Log.muted = true
+    WheelDial.headless = true
+    let dial = WheelDial.shared, wheel = sampleWheel()
+    let name = { (a: String?) in a.flatMap { AppRef.find($0)?.name } ?? "-" }
+    let where_ = { () -> String in
+        guard dial.isUp, let p = dial.pointed else { return "dial closed" }
+        return "pointing \(p.name): \(name(wheel[p]).uppercased()) \(wheel.index(of: p))"
+    }
+    Actions.opener = { a in
+        let found = AppRef.find(a)
+        print(found?.url == nil ? "    -> would say in the notch: Can't find \(found?.name ?? a)" : "    -> would open \(found?.name ?? a) (\(a))")
+    }
+    dial.trace = { print("    [\($0)]") }
+    print("wheel: " + Wheel.Slot.allCases.map { "\($0.name)=\(name(wheel[$0]))" }.joined(separator: "  "))
+    print("stored as: \(wheel.action)")
+    var at = 0.2
+    let step = { (wait: Double, what: @escaping () -> Void) in DispatchQueue.main.asyncAfter(deadline: .now() + at, execute: what); at += wait }
+    step(0.35) { print("double-tap"); dial.open(wheel, from: .topRight); print("    " + where_()) }
+    for token in CommandLine.arguments[i + 1].lowercased().split(separator: " ").map(String.init) {
+        switch token {
+        case "tap":
+            step(0.35) { print("double-tap"); if dial.isUp { dial.close("double-tap") } else { dial.open(wheel, from: .topRight) }; print("    " + where_()) }
+        case "wait":
+            step(WheelDial.patience + 0.3) { print("wait \(Int(WheelDial.patience)) s") }
+            step(0.05) { print("    " + where_()) }
+        default:
+            guard let code = Keys.codes[token] else { print("unknown key: \(token)"); exit(2) }
+            step(0.35) {
+                print("key \(token)")
+                let taken = dial.key(Int64(code), flags: [], repeating: false)
+                _ = dial.keyUp(Int64(code))
+                print("    \(taken ? "taken by the dial" : "not taken: goes to the app in front"); " + where_())
+            }
+        }
+    }
+    step(0.1) {
+        print("end: dial \(dial.isUp ? "still up" : "closed"), keys \(dial.isUp ? "held" : "given back"), listening=\(dial.held)")
+        exit(0)
+    }
+    RunLoop.main.run()
+}
+
 if CommandLine.arguments.contains("--haptic-test") {
     // Fires each haptic once, a second apart, and prints whether the motor accepted it.
     for (name, id, k) in [("tick", Int32(3), Float(1.0)), ("arm", 4, 1.4), ("grab", 5, 1.6), ("thunk", 6, 2.0)] {
@@ -364,9 +460,21 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-panel"), i + 1 < Comma
         m.config.corners["midLeft"] = "open:/System/Applications/Utilities/Activity Monitor.app"
         m.config.corners["bottomLeft"] = "app:com.example.gone.Flowstate"
         m.dropSpot = CommandLine.arguments.contains("--drop") ? .midRight : nil
+        // And spots that hold a wheel: four apps, and three with one that is gone.
+        m.config.corners["topRight"] = Wheel(["app:com.apple.calculator", "app:com.apple.Safari", "app:com.apple.Music", "app:com.apple.Notes"]).action
+        m.config.corners["bottomRight"] = Wheel(["app:com.apple.calculator", nil, "app:com.example.gone.Flowstate", "app:com.apple.Notes"]).action
     }
     if CommandLine.arguments.contains("--picker") { m.picking = .midLeft } // the list of apps, over the panel
     if let j = CommandLine.arguments.firstIndex(of: "--picker-find"), j + 1 < CommandLine.arguments.count { m.pickerSeed = CommandLine.arguments[j + 1] }
+    // --wheel: the page that sets up a spot's wheel. With --three or --missing as for --render-wheel, --empty for a new one,
+    // --point <slot> as if the pointer were over that slot, and --picker for the list of apps opened from its right slot.
+    if CommandLine.arguments.contains("--wheel") {
+        let w = CommandLine.arguments.contains("--empty") ? Wheel() : sampleWheel()
+        m.config.corners["topRight"] = w.isEmpty ? "mute" : w.action
+        m.startWheel(.topRight)
+        if let j = CommandLine.arguments.firstIndex(of: "--point"), j + 1 < CommandLine.arguments.count { m.wheelSeed = Wheel.Slot(name: CommandLine.arguments[j + 1]) }
+        if CommandLine.arguments.contains("--picker") { m.wheelSlot = .right; m.picking = .topRight }
+    }
     // --picker-type: the search is typed once the list is up, a letter at a time, as a person would.
     var typed = 0.0
     if let j = CommandLine.arguments.firstIndex(of: "--picker-type"), j + 1 < CommandLine.arguments.count {
@@ -869,6 +977,226 @@ if CommandLine.arguments.contains("--test") {
             && off?.corners["midRight"] == "none"
         if !ok { failures += 1 }
         print(ok ? "  ok  " : "  FAIL", "middle right is Mute mic by default, also in a setup saved before it existed, and stays off once set to nothing")
+    }
+    print("App wheel")
+    let calc = "app:com.apple.calculator", safari = "app:com.apple.Safari", music = "app:com.apple.Music", notes = "app:com.apple.Notes"
+    func wheelCheck(_ name: String, _ ok: Bool, _ more: String = "") {
+        if !ok { failures += 1 }
+        print(ok ? "  ok  " : "  FAIL", name, ok ? "" : more)
+    }
+    do {
+        let four = Wheel([calc, safari, music, notes])
+        let odd = [calc, "open:/Applications/Odd | Name 100%.app", nil, "open:/Users/x/My Apps/Café %7C ünï|co%25de.app"]
+        let w = Wheel(odd), back = Wheel(action: w.action)
+        var cfg = Config()
+        cfg.corners["topLeft"] = w.action
+        let saved = (try? JSONEncoder().encode(cfg)).flatMap { try? JSONDecoder().decode(Config.self, from: $0) }?.corners["topLeft"]
+        wheelCheck("a wheel is stored readably and comes back the same, whatever is in a path",
+                   four.action == "wheel:app:com.apple.calculator|app:com.apple.Safari|app:com.apple.Music|app:com.apple.Notes"
+                   && Wheel(action: four.action) == four && back == w && (0..<4).allSatisfy { back?.apps[$0] == odd[$0] }
+                   && w.action.filter { $0 == "|" }.count == 3 && saved == w.action && saved.flatMap(Wheel.init(action:)) == w
+                   && Wheel([calc, nil, nil, notes]).action == "wheel:app:com.apple.calculator|||app:com.apple.Notes",
+                   "\(w.action) -> \(String(describing: back?.apps))")
+        let hand = Wheel(action: "wheel:app:a.b"), mixed = Wheel(action: "wheel:mute|app:x.y|shell:rm -rf|open:https://example.com/x.app|app:fifth.one")
+        wheelCheck("a wheel written by hand may be short, and holds only apps",
+                   hand?.apps == ["app:a.b", nil, nil, nil] && mixed?.filled == [.right] && Wheel(action: "wheel:")?.isEmpty == true
+                   && Wheel(action: "wheel:open:/A/100% Pure.app")?[.up] == "open:/A/100% Pure.app")
+        wheelCheck("slots go up, right, down, left, clockwise from the top",
+                   Wheel.Slot.allCases.map(\.name) == ["up", "right", "down", "left"] && Wheel.Slot.allCases.map(\.degrees) == [0, 90, 180, 270]
+                   && four[.up] == calc && four[.right] == safari && four[.down] == music && four[.left] == notes
+                   && Wheel.Slot.right.unit == CGPoint(x: 1, y: 0) && Wheel.Slot.down.unit == CGPoint(x: 0, y: -1)
+                   && Wheel([nil, safari, nil, notes]).filled == [.right, .left]
+                   && Wheel.slot(at: CGPoint(x: 0, y: Wheel.orbit)) == .up && Wheel.slot(at: CGPoint(x: -Wheel.orbit + 5, y: 8)) == .left
+                   && Wheel.slot(at: .zero) == nil && Wheel.slot(at: CGPoint(x: 22, y: 22)) == nil
+                   && Wheel.turn(270, to: .up) == 360 && Wheel.turn(360, to: .left) == 270 && Wheel.turn(0, to: .down) == 180)
+        wheelCheck("the dial opens pointing at the first filled slot, clockwise from up",
+                   four.first == .up && Wheel([nil, nil, music, notes]).first == .down && Wheel([nil, nil, nil, notes]).first == .left
+                   && Wheel().first == nil && WheelSession(Wheel([nil, safari, music, nil])).pointed == .right)
+        let three = Wheel([calc, nil, music, notes])
+        wheelCheck("the index counts the filled slots only: 02 / 04, and 02 / 03 with three",
+                   four.index(of: .right) == "02 / 04" && four.index(of: .left) == "04 / 04" && three.index(of: .up) == "01 / 03"
+                   && three.index(of: .down) == "02 / 03" && three.index(of: .left) == "03 / 03")
+        var s = WheelSession(three)
+        let toEmpty = s.take(.arrow(.right)), stayed = s.pointed
+        let toDown = s.take(.arrow(.down)), enter = s.take(.confirm), esc = s.take(.cancel)
+        wheelCheck("an arrow key picks its slot a beat later, an empty slot's arrow does nothing, Return and Space open, Esc closes",
+                   WheelSession.input(key: 126) == .arrow(.up) && WheelSession.input(key: 124) == .arrow(.right)
+                   && WheelSession.input(key: 125) == .arrow(.down) && WheelSession.input(key: 123) == .arrow(.left)
+                   && WheelSession.input(key: 36) == .confirm && WheelSession.input(key: 49) == .confirm && WheelSession.input(key: 53) == .cancel
+                   && WheelSession.input(key: 0) == nil && WheelSession.input(key: 48) == nil
+                   && toEmpty == .nothing && stayed == .up && toDown == .open(.down, after: 0.18) && s.pointed == .down
+                   && enter == .open(.down, after: 0) && esc == .close)
+        var p = WheelSession(three)
+        let over = p.take(.hover(.left)), same = p.take(.hover(.left)), overEmpty = p.take(.hover(.right))
+        let onDisc = p.take(.click(nil)), onEmpty = p.take(.click(.right)), onApp = p.take(.click(.up)), noSlide = p.take(.lift)
+        wheelCheck("the pointer over an app points at it, a click on one opens it, and a click between them does nothing",
+                   over == .point(.left) && same == .nothing && overEmpty == .nothing && onDisc == .nothing && onEmpty == .nothing
+                   && onApp == .open(.up, after: 0) && noSlide == .nothing)
+    }
+    do {
+        // One finger from the middle of the pad. x counts half as much again as y: the pad is wider than it is tall.
+        var a = SlidePick(x: 0.5, y: 0.5)
+        let wobble = a.move(x: 0.52, y: 0.51), right = (1...8).map { a.move(x: 0.5 + Float($0) * 0.02, y: 0.5) }.last ?? nil
+        let up = (1...12).map { a.move(x: 0.66, y: 0.5 + Float($0) * 0.02) }.last ?? nil
+        let back = (1...14).map { a.move(x: 0.66, y: 0.74 - Float($0) * 0.02) }.last ?? nil
+        var b = SlidePick(x: 0.5, y: 0.5)
+        let diagonal = (1...10).map { b.move(x: 0.5 + Float($0) * 0.012, y: 0.5 + Float($0) * 0.018) }.last ?? nil
+        var c = SlidePick(x: 0.9, y: 0.1)
+        let left = (1...6).map { c.move(x: 0.9 - Float($0) * 0.02, y: 0.1) }.last ?? nil
+        var d = SlidePick(x: 0.5, y: 0.5)
+        let short = (1...3).map { d.move(x: 0.5, y: 0.5 - Float($0) * 0.02) }.last ?? nil
+        let down = (4...7).map { d.move(x: 0.5, y: 0.5 - Float($0) * 0.02) }.last ?? nil
+        wheelCheck("a slide is read as a direction once it is clear, follows a turn, and a wobble or a diagonal is none",
+                   wobble == nil && right == .right && up == .up && back == .down && diagonal == nil && left == .left && short == nil && down == .down,
+                   "\(String(describing: [wobble, right, up, back, diagonal, left, short, down]))")
+    }
+    do {
+        let w = Wheel([calc, safari, music, notes]).action
+        wheelCheck("a wheel is reported as \"wheel\" and never which apps; it has a name, and is not an app",
+                   Analytics.kind(w) == "wheel" && Analytics.kind("wheel:") == "wheel" && !Analytics.enabled
+                   && Actions.appName(w) == nil && AppRef.find(w) == nil && Catalog.info(w, in: Catalog.corner).name == "App wheel")
+        func load(_ json: String) -> Config? { try? JSONDecoder().decode(Config.self, from: Data(json.utf8)) }
+        let old = load(#"{"corners": {"topLeft": "app:com.apple.calculator", "topRight": "mute", "bottomLeft": "open:/Applications/Safari.app", "bottomRight": "keys:cmd+shift+4"}}"#)
+        let new = load(#"{"corners": {"topLeft": "wheel:app:com.apple.calculator|app:com.apple.Safari||"}}"#)
+        wheelCheck("every older action is what it was, and an older setup loads untouched",
+                   ["mute", "none", "", "keys:cmd+shift+4", "shell:say hi", calc, "open:/Applications/Safari.app", "open:https://example.com"].allSatisfy { Wheel(action: $0) == nil }
+                   && Catalog.info("mute", in: Catalog.corner).name == "Mute sound" && Catalog.info(calc, in: Catalog.corner).name == "Open Calculator"
+                   && Analytics.kind(calc) == "app" && Analytics.kind("open:/Applications/Safari.app") == "open" && Actions.appName(calc) == "Calculator"
+                   && old?.corners["topLeft"] == calc && old?.corners["bottomLeft"] == "open:/Applications/Safari.app" && old?.corners["topRight"] == "mute"
+                   && old?.corners["midRight"] == "micMute" && new?.corners["topLeft"].flatMap(Wheel.init(action:))?.filled == [.up, .right]
+                   && WhatsNew.since("1.7.1", upTo: "1.8").map(\.version) == ["1.8"])
+    }
+    do {
+        // Built, not out: nothing in the app or its notes gives the wheel away until it is switched on by hand.
+        let name = "nook.test.flags.\(ProcessInfo.processInfo.processIdentifier)"
+        let d = UserDefaults(suiteName: name)!
+        let off = !Flags.on("appWheel", in: d)
+        d.set(true, forKey: "appWheel")
+        let on = Flags.on("appWheel", in: d)
+        d.removePersistentDomain(forName: name)
+        let quiet = !WhatsNew.notes.contains { ($0.title + $0.how).lowercased().contains("wheel") || $0.title.lowercased().contains("four apps") }
+        let saved = (try? JSONEncoder().encode(Config())).flatMap { String(data: $0, encoding: .utf8) } ?? "wheel"
+        wheelCheck("the wheel is off until switched on by hand, and neither the what's-new notes nor a saved setup mention it",
+                   off && on && quiet && !saved.lowercased().contains("wheel"))
+    }
+    do {
+        // With a dial up only its own spot still listens. The engine is told the same way the real dial tells it.
+        Shared.dial = (.topRight, 0)
+        scenario("with the dial up an edge slide does nothing", expect: []) { f in slide(&f, at: 0, x: 0.97, from: 0.3, to: 0.7) }
+        scenario("with the dial up another spot's double-tap does nothing", expect: []) { f in
+            tap(&f, at: 0, x: 0.03, y: 0.97); tap(&f, at: 0.2, x: 0.03, y: 0.97) }
+        scenario("with the dial up its own spot's double-tap still fires, to close it", expect: ["corner topRight"]) { f in
+            tap(&f, at: 0, x: 0.96, y: 0.95); tap(&f, at: 0.2, x: 0.96, y: 0.95) }
+        Shared.dial = nil
+        scenario("with the dial gone the edges slide again", expect: ["slide right"]) { f in slide(&f, at: 0, x: 0.97, from: 0.3, to: 0.7) }
+    }
+    do {
+        // The real dial, without its window: keys go in as the event tap hands them over, and no app is opened.
+        WheelDial.headless = true
+        var opened: [String] = [], pins: [Bool] = []
+        Actions.opener = { opened.append($0) }
+        WheelSlide.pin = { pins.append($0 != nil) }
+        let dial = WheelDial.shared, three = Wheel([calc, nil, music, notes])
+        // Nothing here waits on a run loop: the dial's waits are kept in a list, and spin() lets the short ones (the beat) pass.
+        var waits: [(Double, DispatchWorkItem)] = []
+        WheelDial.after = { waits.append(($0, $1)) }
+        WheelSlide.onMain = { $0() }
+        func spin(_: Double) { let due = waits; waits = []; for (s, work) in due where s < 1 { work.perform() } }
+        func press(_ code: Int64, _ flags: CGEventFlags = []) -> Bool { let t = dial.key(code, flags: flags, repeating: false); _ = dial.keyUp(code); return t }
+
+        let before = press(124)
+        dial.open(three, from: .topRight)
+        let up = dial.isUp && dial.held && Shared.dial?.spot == .topRight && dial.pointed == .up
+        let letter = press(0), tab = press(48), cmdSpace = press(49, .maskCommand), toEmpty = press(124)
+        let stillUp = dial.isUp && dial.pointed == .up && opened.isEmpty
+        let esc = press(53)
+        let closed = !dial.isUp && !dial.held && Shared.dial == nil
+        let after = [press(124), press(36), press(49), press(53), press(126)]
+        wheelCheck("while the dial is up it takes the arrows, Return, Space and Esc and nothing else; Esc closes it and every key is given back at once",
+                   !before && up && !letter && !tab && !cmdSpace && toEmpty && stillUp && esc && closed && after == [false, false, false, false, false] && opened.isEmpty,
+                   "\([before, up, letter, tab, cmdSpace, toEmpty, stillUp, esc, closed]) \(after) \(opened)")
+
+        dial.open(three, from: .topRight)
+        let down = press(125), pointing = dial.pointed == .down && dial.isUp && opened.isEmpty
+        spin(0.3)
+        let picked = opened == [music] && !dial.isUp && !dial.held && !press(125)
+        wheelCheck("an arrow points, and a beat later that app opens, the dial closes and the keys are given back", down && pointing && picked, "\(opened)")
+
+        opened = []
+        dial.open(three, from: .topRight)
+        _ = dial.key(123, flags: [], repeating: false) // left, and held down
+        spin(0.3)
+        let held = dial.key(123, flags: [], repeating: true), released = dial.keyUp(123), fresh = dial.key(123, flags: [], repeating: false)
+        wheelCheck("a key still held when its app opens does not start typing into that app", opened == [notes] && !dial.isUp && held && released && !fresh)
+
+        opened = []
+        dial.open(three, from: .topRight)
+        _ = press(125); _ = press(126); spin(0.3)
+        let changed = opened == [calc]
+        opened = []
+        dial.open(three, from: .topRight)
+        let ret = press(36), now1 = opened == [calc] && !dial.isUp
+        dial.open(three, from: .topRight)
+        dial.click(CGPoint(x: -Wheel.orbit, y: 2)); let clicked = opened == [calc, notes] && !dial.isUp
+        dial.open(three, from: .topRight)
+        dial.click(CGPoint(x: 22, y: 22)); let between = dial.isUp
+        dial.click(CGPoint(x: Wheel.orbit, y: 0)); let onEmpty = dial.isUp && opened.count == 2
+        dial.close("test")
+        wheelCheck("a second arrow before the beat is up changes the pick; Return opens at once; a click opens the app under it only",
+                   changed && ret && now1 && clicked && between && onEmpty && !dial.held, "\([changed, ret, now1, clicked, between, onEmpty]) \(opened)")
+
+        // Slide to pick, from raw touches. A finger down 0.3 s after the dial opened travels right, then turns down, then lifts.
+        opened = []
+        dial.open(Wheel([calc, safari, music, notes]), from: .topRight)
+        let t0 = Shared.dial?.at ?? 0
+        func touch(_ dt: Double, _ at: [(Float, Float)]) {
+            WheelSlide.frame(at.enumerated().map { Touch(id: Int32(7 + $0.offset), x: $0.element.0, y: $0.element.1, size: 1, major: 9) }, device: 1, at: t0 + dt)
+        }
+        touch(0.30, [(0.5, 0.5)]); touch(0.31, [(0.51, 0.5)]); spin(0.02)
+        let notYet = dial.pointed == .up && pins.isEmpty
+        for k in 1...8 { touch(0.31 + Double(k) * 0.016, [(0.5 + Float(k) * 0.02, 0.5)]) }
+        spin(0.02)
+        let wentRight = dial.pointed == .right && pins == [true] && dial.isUp && opened.isEmpty
+        for k in 1...12 { touch(0.45 + Double(k) * 0.016, [(0.66, 0.5 - Float(k) * 0.02)]) }
+        spin(0.02)
+        let turnedDown = dial.pointed == .down && pins == [true] && opened.isEmpty
+        touch(0.70, []); spin(0.02)
+        wheelCheck("a slide that starts as the dial opens points as it goes, and lifting the finger opens that app",
+                   notYet && wentRight && turnedDown && opened == [music] && !dial.isUp && !dial.held && pins == [true, false],
+                   "\([notYet, wentRight, turnedDown]) \(opened) \(pins)")
+
+        opened = []; pins = []
+        dial.open(Wheel([calc, safari, music, notes]), from: .topRight)
+        let t1 = Shared.dial?.at ?? 0
+        for k in 0...10 { WheelSlide.frame([Touch(id: 9, x: 0.3 + Float(k) * 0.03, y: 0.5, size: 1, major: 9)], device: 1, at: t1 + 1.5 + Double(k) * 0.016) }
+        WheelSlide.frame([], device: 1, at: t1 + 1.7); spin(0.02)
+        let late = dial.isUp && dial.pointed == .up && opened.isEmpty && pins.isEmpty
+        dial.close("test")
+        dial.open(Wheel([calc, safari, music, notes]), from: .topRight)
+        let t2 = Shared.dial?.at ?? 0
+        for k in 0...8 { WheelSlide.frame([Touch(id: 11, x: 0.4 + Float(k) * 0.02, y: 0.5, size: 1, major: 9)], device: 1, at: t2 + 0.2 + Double(k) * 0.016) }
+        WheelSlide.frame([Touch(id: 11, x: 0.56, y: 0.5, size: 1, major: 9), Touch(id: 12, x: 0.3, y: 0.3, size: 1, major: 9)], device: 1, at: t2 + 0.4)
+        WheelSlide.frame([], device: 1, at: t2 + 0.5); spin(0.02)
+        let two = dial.isUp && opened.isEmpty && pins == [true, false]
+        // The dial closing mid-slide lets the pointer go without waiting for the finger.
+        pins = []
+        for k in 0...8 { WheelSlide.frame([Touch(id: 13, x: 0.4, y: 0.4 + Float(k) * 0.03, size: 1, major: 9)], device: 1, at: t2 + 0.6 + Double(k) * 0.016) }
+        spin(0.02)
+        let sliding = pins == [true]
+        dial.close("test")
+        WheelSlide.frame([], device: 1, at: t2 + 0.9); spin(0.02)
+        wheelCheck("a slide that starts later is left to the pointer, a second finger calls it off, and closing the dial frees the pointer",
+                   late && two && sliding && pins == [true, false] && !dial.held && opened.isEmpty, "\([late, two, sliding]) \(pins) \(opened)")
+
+        let fit = { (n: String) in DotCaps.fit(n, width: 138) }
+        let longest = fit("Visual Studio Code Insiders"), short = fit("Notes"), mid = fit("Calculator"), accent = fit("Café")
+        wheelCheck("a name is set in dots within its width: full size when short, smaller when long, cut when very long",
+                   short.pitch == 3 && short.text == "NOTES" && mid.pitch == 2.25 && mid.text == "CALCULATOR"
+                   && longest.pitch == 2 && longest.text.hasSuffix("…") && longest.text.hasPrefix("VISUAL STUD") && accent.text == "CAFE"
+                   && [short, mid, longest, accent].allSatisfy { CGFloat($0.cols) * $0.pitch <= 138 } && !fit("微信").dots.isEmpty,
+                   "\(short.pitch) \(mid.pitch) \(mid.cols) \(longest.text) \(longest.cols) \(accent.text)")
+        Actions.opener = nil
+        WheelDial.headless = false
     }
     print(failures == 0 ? "all passed" : "\(failures) failed")
     exit(failures == 0 ? 0 : 1)

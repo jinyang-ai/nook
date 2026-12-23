@@ -127,14 +127,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--walkthrough-pick") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Tutorial.shared.start(); Tutorial.shared.jumpToPick() }
         }
-        // The first launch after an update that installed itself.
-        if let from = UserDefaults.standard.string(forKey: "updatedFrom") {
-            UserDefaults.standard.removeObject(forKey: "updatedFrom")
-            if from != Updater.current {
-                Log.write("running \(Updater.current), updated from \(from)")
-                Analytics.track("app_updated", ["from": from])
-                HUD.shared.show(symbol: "arrow.down.circle.fill", text: "Updated to \(Updater.current)", hold: 2.5)
+        // Debug: with --open-panel, raise the app picker over the panel, say what is on screen, and quit: --pick-app.
+        if CommandLine.arguments.contains("--pick-app") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { AppPicker.choose { _ in } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in
+                let p = AppPicker.panel
+                print("picker showing=\(AppPicker.showing) visible=\(p?.isVisible ?? false) key=\(p?.isKeyWindow ?? false)",
+                      "level=\(p?.level.rawValue ?? -1) folder=\(p?.directoryURL?.path ?? "-")",
+                      "nook panel open=\(self?.panel?.isOpen ?? false) level=\(self?.panel?.panel.level.rawValue ?? -1)")
+                p?.cancel(nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { print("after cancel showing=\(AppPicker.showing)"); exit(0) }
             }
+        }
+        // The first launch as a newer version. An update that installed itself leaves a note of what it replaced;
+        // a reinstall is seen by the version changing. Someone set up before versions were kept came from 1.7.1 at most.
+        let d = UserDefaults.standard
+        let selfUpdated = d.string(forKey: "updatedFrom")
+        let from = selfUpdated ?? d.string(forKey: "lastVersion") ?? (Settings.config.welcomed ? "1.7.1" : nil)
+        d.removeObject(forKey: "updatedFrom")
+        d.set(Updater.current, forKey: "lastVersion")
+        if let from, from != Updater.current {
+            Log.write("running \(Updater.current), updated from \(from)")
+            if selfUpdated != nil { Analytics.track("app_updated", ["from": from]) }
+            // Only a release with something to see says so. With setup unfinished the panel is about to open by itself.
+            let news = WhatsNew.since(from, upTo: Updater.current)
+            if !news.isEmpty, Settings.config.welcomed, AXIsProcessTrusted() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.showNews(news) }
+            }
+        }
+        // Debug: show the what's-new card under the menu bar icon, say where it is, and quit: --whats-new.
+        if CommandLine.arguments.contains("--whats-new") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                if let b = self?.status.button { WhatsNewToast.shared.show(WhatsNew.notes.reversed(), under: b) {} }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                let t = WhatsNewToast.shared.panel, b = self?.status.button
+                let icon = b?.window.map { $0.convertToScreen(b!.convert(b!.bounds, to: nil)) } ?? .zero
+                print("toast visible=\(t?.isVisible ?? false) alpha=\(t?.alphaValue ?? 0) frame=\(t?.frame ?? .zero) icon=\(icon) level=\(t?.level.rawValue ?? -1)")
+                WhatsNewToast.shared.dismiss()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { print("after dismiss gone=\(WhatsNewToast.shared.panel == nil)"); exit(0) }
+            }
+        }
+        // Debug: run a spot's app action twice and say what the Mac did: --try-app app:com.apple.calculator. For a scratch copy.
+        if let j = CommandLine.arguments.firstIndex(of: "--try-app"), j + 1 < CommandLine.arguments.count {
+            let action = CommandLine.arguments[j + 1]
+            let state = { () -> String in
+                let front = NSWorkspace.shared.frontmostApplication
+                let url = AppRef.find(action)?.url
+                let app = NSWorkspace.shared.runningApplications.first { r in url.map { AppRef.same(r, $0) } ?? false }
+                return "front=\(front?.bundleIdentifier ?? "-") running=\(app != nil) hidden=\(app?.isHidden ?? false) window=\(app.map(AppRef.hasWindow) ?? false) pid=\(app?.processIdentifier ?? 0)"
+            }
+            print("before", state())
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Actions.run(action) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { print("after first", state(), "hud=\(HUD.shared.state.text)"); Actions.run(action) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { print("after second", state(), "hud=\(HUD.shared.state.text)"); Actions.run(action) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 9) { print("after third", state(), "hud=\(HUD.shared.state.text)"); exit(0) }
         }
         if Model.shared.trackpads == 0 { HUD.shared.show(symbol: "exclamationmark.triangle", text: "No trackpad found") }
 
@@ -207,8 +254,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    /// The what's-new card. A click on it opens the panel with its labels pointed out, since that is where new things live.
+    func showNews(_ lines: [WhatsNew.Line]) {
+        guard let button = status.button, panel?.isOpen != true else { return }
+        WhatsNewToast.shared.show(lines, under: button) { [weak self] in
+            guard let self, let button = self.status.button, self.panel?.isOpen == false else { return }
+            self.panel?.open(from: button)
+            Model.shared.customizeHint = true
+        }
+    }
+
     @objc func togglePanel() {
         guard let button = status.button else { return }
+        WhatsNewToast.shared.dismiss()
         if NSApp.currentEvent?.type == .rightMouseUp {
             if panel?.isOpen == true { panel?.close() }
             PopupMenu.show([PopItem(title: "Edit Config…", symbol: "doc.text", action: { AppDelegate.editConfig() }),
@@ -257,9 +315,10 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-hud"), i + 1 < Command
     // Draw the notch HUD (volume, brightness, text) under a fake notch to a PNG.
     _ = NSApplication.shared
     let rep = MainActor.assumeIsolated { () -> NSBitmapImageRep in
-        func hud(_ sym: String, _ level: Double?, _ text: String) -> some View {
+        func hud(_ sym: String, _ level: Double?, _ text: String, icon: NSImage? = nil, faded: Bool = false) -> some View {
             let st = HUDState()
             st.symbol = sym; st.level = level; st.text = text; st.visible = true; st.width = 216; st.topInset = 32
+            st.icon = icon; st.faded = faded
             return HUDView(s: st).frame(width: 216, height: 66)
         }
         let view = VStack(spacing: 24) {
@@ -268,6 +327,9 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-hud"), i + 1 < Command
             hud("speaker.slash.fill", nil, "Muted")
             hud("switch.2", nil, "Switch Nook on")
             hud("checkmark.circle.fill", nil, "Access allowed")
+            hud("arrow.up.forward.app", nil, "Calculator", icon: AppRef.icon("/System/Applications/Calculator.app"))
+            hud("arrow.up.forward.app", nil, "Hid Calculator", icon: AppRef.icon("/System/Applications/Calculator.app"), faded: true)
+            hud("questionmark.app", nil, "Can't find Flowstate")
         }
         .padding(30)
         .background(Color(red: 0.12, green: 0.12, blue: 0.14))
@@ -297,6 +359,24 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-panel"), i + 1 < Comma
         m.brightness = Double(CommandLine.arguments[j + 1]) ?? m.brightness
     }
     if CommandLine.arguments.contains("--update") { m.update = .init(version: "1.4", url: Updater.api) }
+    if CommandLine.arguments.contains("--apps") { // spots that open apps: by identity, by path, and one that is gone
+        m.config.corners["topLeft"] = "app:com.apple.calculator"
+        m.config.corners["midLeft"] = "open:/System/Applications/Utilities/Activity Monitor.app"
+        m.config.corners["bottomLeft"] = "app:com.example.gone.Flowstate"
+        m.dropSpot = CommandLine.arguments.contains("--drop") ? .midRight : nil
+    }
+    if CommandLine.arguments.contains("--picker") { m.picking = .midLeft } // the list of apps, over the panel
+    if let j = CommandLine.arguments.firstIndex(of: "--picker-find"), j + 1 < CommandLine.arguments.count { m.pickerSeed = CommandLine.arguments[j + 1] }
+    // --picker-type: the search is typed once the list is up, a letter at a time, as a person would.
+    var typed = 0.0
+    if let j = CommandLine.arguments.firstIndex(of: "--picker-type"), j + 1 < CommandLine.arguments.count {
+        let text = CommandLine.arguments[j + 1]
+        for n in 1...max(text.count, 1) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 + 0.12 * Double(n)) { m.pickerSeed = String(text.prefix(n)) }
+        }
+        typed = 0.6 + 0.12 * Double(text.count)
+    }
+    if CommandLine.arguments.contains("--picker-lit") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { m.pickerMove(1); m.pickerMove(1) } }
     if CommandLine.arguments.contains("--mids") { m.config.corners["midLeft"] = "micMute"; m.config.corners["midRight"] = "next" }
     m.panelShown = true
     let host = NSHostingView(rootView: PanelView(solidBackground: true).environmentObject(m))
@@ -309,7 +389,31 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-panel"), i + 1 < Comma
     w.contentView = host
     w.orderFrontRegardless()
     let out = CommandLine.arguments[i + 1]
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2 + typed) {
+        let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))
+        exit(0)
+    }
+    app.run()
+}
+
+if let i = CommandLine.arguments.firstIndex(of: "--render-toast"), i + 1 < CommandLine.arguments.count {
+    // Draw the what's-new card to a PNG. Add --light for light mode, --two for a second line.
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    var lines = Array(WhatsNew.notes.reversed())
+    if CommandLine.arguments.contains("--two") { lines.append(.init(version: "1.7", title: "Two more spots, halfway up each side.", how: "DOUBLE-TAP THE MIDDLE OF AN EDGE")) }
+    let host = NSHostingView(rootView: WhatsNewView(lines: lines).padding(20))
+    host.frame.size = host.fittingSize
+    let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: 40, y: 40), size: host.frame.size), styleMask: .borderless, backing: .buffered, defer: false)
+    w.appearance = NSAppearance(named: CommandLine.arguments.contains("--light") ? .aqua : .darkAqua)
+    w.isOpaque = false
+    w.backgroundColor = .clear
+    w.contentView = host
+    w.orderFrontRegardless()
+    let out = CommandLine.arguments[i + 1]
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
         let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
         host.cacheDisplay(in: host.bounds, to: rep)
         try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))
@@ -474,7 +578,18 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-onboarding"), i + 1 < 
         (0.3, {
             check("the empty spot does nothing until it is filled, and only that spot can be", !lesson.done && !fired.contains("corner midLeft")
                   && (m.config.corners["midLeft"] ?? "none") == "none" && m.config.corners["midRight"] == "micMute")
-            lesson.pick(.midLeft, "next")
+            lesson.pickingApp = true // "Open app…" in the list: the apps cover the pad
+        }),
+        (2.0, {
+            check("the list of apps opens inside the walkthrough and fills up", lesson.pickingApp && m.pickerCount > 10 && !lesson.done)
+            snapLesson("13b-pick-app")
+            lesson.pick(.midLeft, "app:com.apple.calculator")
+        }),
+        (0.4, {
+            check("an app picked there fills the spot, closes the list and completes the step", lesson.done && !lesson.pickingApp
+                  && m.config.corners["midLeft"] == "app:com.apple.calculator")
+            snapLesson("14a-picked-app")
+            m.update { $0.corners["midLeft"] = "next" }
         }),
         (0.3, {
             check("picking an action fills the spot and completes the step", lesson.done && m.config.corners["midLeft"] == "next" && Settings.config.corners["midLeft"] == "next")
@@ -621,6 +736,14 @@ if CommandLine.arguments.contains("--test") {
         if why != nil { failures += 1 }
         print(why == nil ? "  ok  " : "  FAIL", "this copy passes its own signature check", why ?? "")
     }
+    do {
+        let new = WhatsNew.since("1.7.1", upTo: "1.8"), skipped = WhatsNew.since("1.5", upTo: "1.8")
+        let ok = new.map(\.version) == ["1.8"] && skipped.first?.version == "1.8" && skipped.count <= 3
+            && WhatsNew.since("1.8", upTo: "1.8").isEmpty && WhatsNew.since("1.7", upTo: "1.7.1").isEmpty
+            && WhatsNew.since("1.7.1", upTo: "1.7.2").isEmpty
+        if !ok { failures += 1 }
+        print(ok ? "  ok  " : "  FAIL", "an update says what is new once, and a release with nothing to see says nothing")
+    }
     print("Analytics")
     for (action, want) in [("mute", "mute"), ("micMute", "micMute"), ("keys:cmd+shift+4", "keys"), ("shell:say hello", "shell"), ("open:~/Desktop/x", "open"),
                            ("brightness", "brightness"), ("something:secret", "other"), ("", "other")] {
@@ -633,6 +756,103 @@ if CommandLine.arguments.contains("--test") {
             && !Updater.due(now: 99_999, lastAnswer: 0, checking: true)
         if !ok { failures += 1 }
         print(ok ? "  ok  " : "  FAIL", "coming back online checks for an update, at most every half hour and never two at once")
+    }
+    print("Open app")
+    do {
+        let calc = "open:/System/Applications/Calculator.app"
+        let ok = Actions.appName(calc) == "Calculator" && Catalog.info(calc, in: Catalog.corner).name == "Open Calculator"
+            && Actions.appName("open:~/Apps/My Thing.app") == "My Thing" && Analytics.kind(calc) == "open"
+            && Actions.appName("open:https://example.com/x.app") == nil && Actions.appName("open:~/Desktop/notes.txt") == nil
+            && Catalog.info("open:https://example.com", in: Catalog.corner).name == "Open link"
+        if !ok { failures += 1 }
+        print(ok ? "  ok  " : "  FAIL", "a spot set to an app is named after it, and only \"open\" is ever reported")
+    }
+    do {
+        let apps = AppEntry.installed()
+        let calcURL = URL(fileURLWithPath: "/System/Applications/Calculator.app"), byID = AppRef.action(for: calcURL)
+        let gone = AppRef.find("app:com.example.gone.flowstate")
+        let ident = byID == "app:com.apple.calculator" && AppRef.find(byID)?.name == "Calculator"
+            && AppRef.find(byID)?.url?.lastPathComponent == "Calculator.app" && Catalog.info(byID, in: Catalog.corner).name == "Open Calculator"
+            && gone != nil && gone?.url == nil && gone?.name == "Flowstate" && Analytics.kind(byID) == "app"
+            && AppRef.find("mute") == nil && AppRef.find("open:https://example.com") == nil
+        if !ident { failures += 1 }
+        print(ident ? "  ok  " : "  FAIL", "an app is remembered by its identity, found wherever it is, and keeps a name once gone")
+        func fit(_ q: String, _ n: String) -> Int? { Fuzzy.match(q, in: n)?.rank }
+        let fuzzy = fit("calc", "Calculator") == 0 && fit("chr", "Google Chrome") == 1 && fit("chrome", "Google Chrome") == 1
+            && fit("appstore", "App Store") == 2 && fit("vsc", "Visual Studio Code") == 3
+            && Fuzzy.match("vsc", in: "Visual Studio Code")?.at == [0, 7, 14] && fit("ulat", "Calculator") == 4
+            && fit("gpt", "ChatGPT") == 1 && fit("time", "FaceTime") == 1 && fit("chatgpt", "ChatGPT") == 0
+            && fit("gchm", "Google Chrome") == 6 && fit("cafe", "Café Notes") == 0 && fit("xyz", "Calculator") == nil
+            && fit("visual st", "Visual Studio Code") == 0 && fit("a", "Calculator") == nil && fit("c", "Google Chrome") == 1
+            && Fuzzy.typo("chorme", in: "Google Chrome") != nil && Fuzzy.typo("chrme", in: "Google Chrome") != nil
+            && Fuzzy.typo("spotfy", in: "Spotify") != nil && Fuzzy.typo("chrom", in: "Chess") == nil && Fuzzy.typo("notes", in: "Notion") == nil
+            && Fuzzy.typo("cal", in: "Calculator") == nil && Fuzzy.slips(Array("abcd"), Array("abdc")) == 1
+        if !fuzzy { failures += 1 }
+        print(fuzzy ? "  ok  " : "  FAIL", "search forgives: the start of any word, words run together, initials, inside a word, one slip")
+        do {
+            let e = { (n: String, u: Bool) in AppEntry(path: "/x/" + (u ? "Utilities/" : "") + n + ".app", name: n, utility: u) }
+            let inst = [e("Alpha", false), e("Beta", false), e("Gamma", false), e("Disk Thing", true), e("Old", false)]
+            let now = Date(), ago = { (d: Double) in now.addingTimeInterval(-d * 86400) }
+            let used = ["/x/Alpha.app": ago(1), "/x/Beta.app": ago(3), "/x/Gamma.app": ago(2), "/x/Old.app": ago(40)]
+            let sh = AppEntry.shelf(installed: inst, open: ["/x/Beta.app"], dock: ["/x/Old.app", "/x/Gone.app"], used: { used[$0] }, now: now,
+                                    exists: { $0 != "/x/Gone.app" })
+            // Open first, then by last use; Old is only there for the Dock; a Dock tile whose app is gone is left out.
+            let ok = sh.yours.map(\.name) == ["Beta", "Alpha", "Gamma", "Old"] && sh.all.map(\.name) == ["Alpha", "Beta", "Gamma", "Old"]
+                && sh.utilities.map(\.name) == ["Disk Thing"]
+            if !ok { failures += 1 }
+            print(ok ? "  ok  " : "  FAIL", "your apps come first (open, then lately used, then the Dock), utilities fold away", ok ? "" : "\(sh.yours.map(\.name))")
+        }
+        do {
+            let s = CGSize(width: 300, height: 150)
+            let ok = Corner.nearest(CGPoint(x: 10, y: 10), in: s) == .topLeft && Corner.nearest(CGPoint(x: 290, y: 75), in: s) == .midRight
+                && Corner.nearest(CGPoint(x: 140, y: 140), in: s) == .bottomLeft && Corner.nearest(CGPoint(x: 160, y: 60), in: s) == .midRight
+            if !ok { failures += 1 }
+            print(ok ? "  ok  " : "  FAIL", "an app dropped on the drawn trackpad lands on the nearest spot")
+        }
+        do {
+            let all = AppEntry.installed().map(\.path), safari = AppRef.real("/Applications/Safari.app")
+            let home = NSHomeDirectory()
+            let ok = Set(all).count == all.count && all.allSatisfy { AppRef.real($0) == $0 } && all.filter { $0.hasSuffix("/Safari.app") } == [safari]
+                && AppEntry.listable("/Applications/X.app") && !AppEntry.listable(home + "/Downloads/X.app") && !AppEntry.listable("/Volumes/Disk/X.app")
+                && AppEntry.listable(home + "/Applications/X.app")
+            if !ok { failures += 1 }
+            print(ok ? "  ok  " : "  FAIL", "each app goes by one path (Safari is behind a link), and apps in private folders are not looked at")
+        }
+        do {
+            ListKeys.set { $0 }; let one = ListKeys.held; ListKeys.set { $0 }; ListKeys.clear()
+            let ok = one && !ListKeys.held
+            if !ok { failures += 1 }
+            print(ok ? "  ok  " : "  FAIL", "the list of apps gives the arrow keys back when it goes")
+        }
+        do {
+            // What a person types, and what has to come up first. The apps used lately (Claude, Chrome) win a tie.
+            let e = { (n: String, alts: [String]) in AppEntry(path: "/x/" + n + ".app", name: n, alts: alts) }
+            let claude = e("Claude", []), chrome = e("Google Chrome", ["Chrome"]), gpt = e("ChatGPT", ["chat", "openai"])
+            let code = e("Visual Studio Code", ["Code", "VSCode", "microsoft"]), chess = e("Chess", []), calc = e("Calculator", [])
+            let shelf = AppEntry.Shelf(yours: [claude, chrome], all: [calc, gpt, chess, claude, chrome, code], utilities: [])
+            let top = { (q: String) in AppList.find(q, in: shelf).first?.app.name }
+            let names = { (q: String) in AppList.find(q, in: shelf).map(\.app.name) }
+            let ok = top("chrom") == "Google Chrome" && names("chrom") == ["Google Chrome"] && top("chatgpt") == "ChatGPT" && top("gpt") == "ChatGPT"
+                && top("openai") == "ChatGPT" && top("vscode") == "Visual Studio Code" && top("code") == "Visual Studio Code"
+                && top("chorme") == "Google Chrome" && top("c") == "Claude" && names("c").prefix(2) == ["Claude", "Google Chrome"]
+                && top("ch") == "Google Chrome" && top("calc") == "Calculator" && names("zzz").isEmpty
+                && AppList.find("openai", in: shelf).first?.at == [] && AppList.find("gpt", in: shelf).first?.at == [4, 5, 6]
+            if !ok { failures += 1 }
+            print(ok ? "  ok  " : "  FAIL", "search finds the app by any of its names, forgives a slip, and puts the apps in use first",
+                  ok ? "" : "\(names("chrom")) \(names("c")) \(names("ch")) \(names("vscode")) \(names("chorme"))")
+        }
+        let m = Model.shared
+        m.pickerCount = 3; m.pickerSel = nil
+        m.pickerMove(1); let first = m.pickerSel; m.pickerMove(1); m.pickerMove(1); m.pickerMove(1); let last = m.pickerSel
+        m.pickerMove(-1); let back = m.pickerSel; m.pickerSel = nil; m.pickerMove(-1); let up = m.pickerSel
+        let keys = first == 0 && last == 2 && back == 1 && up == 2
+        if !keys { failures += 1 }
+        print(keys ? "  ok  " : "  FAIL", "arrow keys walk the list of apps and stop at its ends")
+        let ok = apps.contains { $0.name == "Calculator" } && apps.contains { $0.name == "Finder" }
+            && !apps.contains { $0.path == Bundle.main.bundlePath } && Set(apps.map(\.path)).count == apps.count
+            && apps.map(\.name) == apps.map(\.name).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        if !ok { failures += 1 }
+        print(ok ? "  ok  " : "  FAIL", "the list of apps has the Mac's own (\(apps.count) here), by name, each once, without Nook")
     }
     print("Mic")
     do {

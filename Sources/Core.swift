@@ -558,11 +558,14 @@ enum Actions {
         }
         if let sink { sink("corner \(c.rawValue)"); return }
         let action = cfg.corners[c.rawValue] ?? "none"
-        Log.write("double tap \(c.rawValue) -> \(action) (accessibility: \(AXIsProcessTrusted()))")
+        Log.write("double tap \(c.rawValue) -> \(Analytics.kind(action)) (accessibility: \(AXIsProcessTrusted()))")
         DispatchQueue.main.async { run(action) }
     }
 
     static let needsAccessibility: Set<String> = ["playPause", "next", "previous", "lock"]
+
+    /// The app a spot opens, by the name Finder shows. Nil for anything else (a link, a file, a preset).
+    static func appName(_ action: String) -> String? { AppRef.find(action)?.name }
 
     static func run(_ a: String) {
         if !a.isEmpty, a != "none" { Analytics.count("corner_" + Analytics.kind(a)) }
@@ -592,6 +595,20 @@ enum Actions {
                 p.executableURL = URL(fileURLWithPath: "/bin/zsh")
                 p.arguments = ["-lc", String(a.dropFirst(6))]
                 try? p.run()
+            } else if let app = AppRef.find(a) {
+                guard let url = app.url else {
+                    HUD.shared.show(symbol: "questionmark.app", text: "Can't find \(app.name)")
+                    return
+                }
+                let icon = AppRef.icon(url.path)
+                // One spot shows and hides: with the app already in front and a window up, the same double-tap puts it away.
+                if let front = NSWorkspace.shared.frontmostApplication, AppRef.same(front, url), AppRef.hasWindow(front) {
+                    HUD.shared.show(symbol: "arrow.up.forward.app", text: "Hid \(app.name)", icon: icon, faded: true)
+                    front.hide()
+                } else {
+                    HUD.shared.show(symbol: "arrow.up.forward.app", text: app.name, icon: icon)
+                    NSWorkspace.shared.openApplication(at: url, configuration: .init()) // already open: comes to the front
+                }
             } else if a.hasPrefix("open:") {
                 let target = String(a.dropFirst(5))
                 let url = target.contains("://") ? URL(string: target) : URL(fileURLWithPath: (target as NSString).expandingTildeInPath)
@@ -600,6 +617,96 @@ enum Actions {
                 HUD.shared.show(symbol: "questionmark.circle", text: "Unknown action: \(a)")
             }
         }
+    }
+}
+
+/// An app a spot opens. It is remembered as "app:" and its bundle identifier, so it is still found after it is
+/// moved or renamed; an app without one, and a path written into the config by hand, stay "open:" and a path.
+enum AppRef {
+    struct Found { let url: URL?; let name: String }
+    private static var cache: [String: (Found, Date)] = [:] // main thread: the panel asks on every redraw
+    private static let icons = NSCache<NSString, NSImage>()
+
+    /// What to store for the app at `url`.
+    static func action(for url: URL) -> String {
+        // By identity only when the Mac resolves that identity back to this very copy. With two copies of one app
+        // (a beta beside the release, an old one in Downloads) the identity could open the other: then the path is kept.
+        if let id = Bundle(url: url)?.bundleIdentifier, !id.isEmpty,
+           let known = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id), real(known.path) == real(url.path) {
+            remember(name(atPath: url.path), for: id)
+            return "app:" + id
+        }
+        return "open:" + url.path
+    }
+
+    /// A path with its links followed: Safari is reached through one, so the same app can go by two paths.
+    static func real(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+
+    /// The name Finder shows for the app at `path`.
+    static func name(atPath path: String) -> String {
+        let shown = FileManager.default.displayName(atPath: path)
+        return shown.hasSuffix(".app") ? String(shown.dropLast(4)) : shown
+    }
+
+    /// Where the app is now and what it is called; nil when the action is not an app. A missing app keeps its last name.
+    static func find(_ action: String) -> Found? {
+        guard action.hasPrefix("app:") || (action.hasPrefix("open:") && action.hasSuffix(".app") && !action.contains("://")) else { return nil }
+        if let (hit, at) = cache[action], Date().timeIntervalSince(at) < 3 { return hit }
+        let found: Found
+        if action.hasPrefix("app:") {
+            let id = String(action.dropFirst(4))
+            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+                found = Found(url: url, name: name(atPath: url.path))
+                remember(found.name, for: id)
+            } else {
+                let names = UserDefaults.standard.dictionary(forKey: "appNames") as? [String: String]
+                found = Found(url: nil, name: names?[id] ?? id.split(separator: ".").last.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? id)
+            }
+        } else {
+            let path = (String(action.dropFirst(5)) as NSString).expandingTildeInPath
+            found = Found(url: FileManager.default.fileExists(atPath: path) ? URL(fileURLWithPath: path) : nil, name: name(atPath: path))
+        }
+        cache[action] = (found, Date())
+        return found
+    }
+
+    private static func remember(_ name: String, for id: String) {
+        var names = UserDefaults.standard.dictionary(forKey: "appNames") as? [String: String] ?? [:]
+        guard names[id] != name else { return }
+        names[id] = name
+        UserDefaults.standard.set(names, forKey: "appNames")
+    }
+
+    static func icon(_ path: String) -> NSImage {
+        if let i = icons.object(forKey: path as NSString) { return i }
+        // The Mac hands back an icon in every size up to 1024. It is drawn once, small, so a list of them scrolls freely.
+        let full = NSWorkspace.shared.icon(forFile: path), px = 64
+        var small = full
+        if let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                      isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+           let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = ctx
+            ctx.imageInterpolation = .high
+            full.draw(in: NSRect(x: 0, y: 0, width: px, height: px), from: .zero, operation: .copy, fraction: 1)
+            NSGraphicsContext.restoreGraphicsState()
+            small = NSImage(size: NSSize(width: 32, height: 32))
+            small.addRepresentation(rep)
+        }
+        icons.setObject(small, forKey: path as NSString)
+        return small
+    }
+    /// The icon for a spot's action, when it is an app that is still there.
+    static func icon(for action: String) -> NSImage? { find(action)?.url.map { icon($0.path) } }
+
+    static func same(_ running: NSRunningApplication, _ url: URL) -> Bool {
+        if let id = running.bundleIdentifier, let other = Bundle(url: url)?.bundleIdentifier { return id == other }
+        return running.bundleURL?.standardizedFileURL == url.standardizedFileURL
+    }
+    /// An ordinary window of the app is on screen. Without one, the double-tap should open the app, not hide nothing.
+    static func hasWindow(_ app: NSRunningApplication) -> Bool {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.contains { ($0[kCGWindowOwnerPID as String] as? Int32) == app.processIdentifier && ($0[kCGWindowLayer as String] as? Int) == 0 }
     }
 }
 
@@ -1013,11 +1120,11 @@ enum Analytics {
         return id
     }()
 
-    /// The name an action is reported under. A custom shortcut or shell command is "keys" or "shell": what the
-    /// person typed after the colon never leaves the Mac, and neither does any name Nook does not ship.
+    /// The name an action is reported under. A custom shortcut or shell command is "keys" or "shell", an app is "app": what
+    /// follows the colon (the keys, the command, which app) never leaves the Mac, and neither does any name Nook does not ship.
     static func kind(_ action: String) -> String {
         let name = action.split(separator: ":", maxSplits: 1).first.map(String.init) ?? ""
-        return ["mute", "micMute", "playPause", "next", "previous", "lock", "missionControl", "keys", "shell", "open",
+        return ["mute", "micMute", "playPause", "next", "previous", "lock", "missionControl", "keys", "shell", "open", "app",
                 "volume", "brightness", "none"].contains(name) ? name : "other"
     }
 
@@ -1092,6 +1199,19 @@ enum Analytics {
 // MARK: - Update check
 
 /// Asks GitHub for the latest release: at launch, once a day, and whenever the Mac is back online or awake.
+/// What each release changed that a person would notice, oldest first. A release with nothing to see
+/// (fixes, counts, plumbing) has no line here and arrives without a word.
+enum WhatsNew {
+    struct Line: Equatable { let version: String, title: String, how: String }
+    static let notes: [Line] = [
+        Line(version: "1.8", title: "Any spot can open an app.", how: "CLICK A LABEL · OPEN APP"),
+    ]
+    /// The lines for a copy that last ran as `from` and is now `now`: newest first, three at most.
+    static func since(_ from: String, upTo now: String) -> [Line] {
+        Array(notes.filter { Updater.isNewer($0.version, than: from) && !Updater.isNewer($0.version, than: now) }.reversed().prefix(3))
+    }
+}
+
 enum Updater {
     static let api = URL(string: "https://api.github.com/repos/jinyang-ai/nook/releases/latest")!
 

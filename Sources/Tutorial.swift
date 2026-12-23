@@ -35,6 +35,7 @@ final class Tutorial: ObservableObject {
     @Published var wrong = 0      // bumps when another zone was used: the target shakes
     let fingers = Fingers()
     let pickAnchor = MenuAnchor() // the + of the pick step: its list hangs from here
+    @Published var pickingApp = false // "Open app…" was chosen there: the list of apps covers the pad
     private var panel: KeyPanel?
     private var stray = 0.0
     private var micAtStart = false
@@ -100,7 +101,7 @@ final class Tutorial: ObservableObject {
         }
         steps = Tutorial.plan(Settings.config)
         if !Model.dryRun, Mic.defaultInput() == nil { steps.removeAll { if case .corner(_, "micMute") = $0 { true } else { false } } }
-        index = 0; done = false; phase = .touch; travel = 0; muteTaps = 0; stray = 0
+        index = 0; done = false; phase = .touch; travel = 0; muteTaps = 0; stray = 0; pickingApp = false
         muted = Model.shared.muted
         micMuted = Model.dryRun ? false : Mic.muted
         micAtStart = micMuted
@@ -143,6 +144,7 @@ final class Tutorial: ObservableObject {
     func finish(skipped: Bool) {
         guard Shared.tutorial else { return }
         Shared.tutorial = false
+        if pickingApp { pickingApp = false; ListKeys.clear() } // the list of apps goes with the window, and gives the keys back
         Log.write("walkthrough \(skipped ? "skipped" : "finished") at step \(index + 1) of \(steps.count)")
         if !Model.dryRun { Analytics.track("walkthrough_finished", ["skipped": skipped, "step": index + 1, "steps": steps.count]) }
         // Left halfway through the mute mic step: the microphone goes back to how it was.
@@ -247,7 +249,7 @@ final class Tutorial: ObservableObject {
         guard !Model.dryRun, case .pick = current else { return }
         let i = index
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            guard let self, Shared.tutorial, self.index == i, !self.done else { return }
+            guard let self, Shared.tutorial, self.index == i, !self.done, !self.pickingApp else { return }
             self.openPick()
         }
     }
@@ -257,15 +259,22 @@ final class Tutorial: ObservableObject {
         guard Shared.tutorial, !done, case .pick(let c) = current else { return }
         Log.write("walkthrough: opening the \(c.rawValue) list")
         NSApp.activate(ignoringOtherApps: true)
-        PopupMenu.show([PopItem(title: "\(c.place) · double-tap")] + [.separator] + Catalog.corner.filter { $0.id != "none" }.map { a in
+        let presets = Catalog.corner.filter { $0.id != "none" }.map { a in
             PopItem(title: a.name, symbol: a.symbol) { [weak self] in self?.pick(c, a.id) }
-        }, under: pickAnchor.view)
+        }
+        // Any app on this Mac: the same list the panel has, in this window.
+        let app = PopItem(title: "Open app…", symbol: "arrow.up.forward.app") { [weak self] in
+            guard let self, Shared.tutorial, !self.done, self.picking(c) else { return }
+            self.panel?.makeKeyAndOrderFront(nil) // the search takes typing
+            withAnimation(Theme.snappy) { self.pickingApp = true }
+        }
+        PopupMenu.show([PopItem(title: "\(c.place) · double-tap")] + [.separator] + presets + [app], under: pickAnchor.view)
     }
 
     func pick(_ c: Corner, _ id: String) {
         guard Shared.tutorial, !done, picking(c) else { return }
         Log.write("walkthrough: \(c.rawValue) set to \(Analytics.kind(id))")
-        withAnimation(Theme.spring) { Model.shared.update { $0.corners[c.rawValue] = id } }
+        withAnimation(Theme.spring) { pickingApp = false; Model.shared.update { $0.corners[c.rawValue] = id } }
         complete()
     }
 
@@ -279,6 +288,7 @@ final class Tutorial: ObservableObject {
     /// Not now: the spot stays empty and the walkthrough moves on.
     func later() {
         guard Shared.tutorial, !done, case .pick = current else { return }
+        pickingApp = false
         advance()
     }
 }
@@ -287,6 +297,13 @@ final class Tutorial: ObservableObject {
 
 extension Edge {
     var side: String { self == .left ? "left" : "right" }
+}
+
+extension Tutorial {
+    /// An action as it reads inside a sentence: lower case, but an app keeps its own name.
+    static func say(_ action: String) -> String {
+        Actions.appName(action).map { "open \($0)" } ?? Catalog.info(action, in: Catalog.corner).name.lowercased()
+    }
 }
 
 /// One line, and the pad under it. The line is on top so a list that drops down from the pad never covers it.
@@ -324,6 +341,12 @@ struct TutorialView: View {
         .padding(12)
         .frame(width: Self.width)
         .background(N.paper)
+        .overlay {
+            if t.pickingApp, case .pick(let c) = t.current {
+                AppList(corner: c, compact: true, onPick: { t.pick(c, $0) }, onBack: { withAnimation(Theme.snappy) { t.pickingApp = false } })
+                    .background(N.paper).transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(N.ink.opacity(0.12), lineWidth: 1))
         .foregroundStyle(N.ink)
@@ -352,11 +375,11 @@ struct TutorialView: View {
             if t.done { return "That's \(Catalog.info(action, in: Catalog.corner).name.lowercased())." }
             return c.isMid ? "Double-tap the middle of this edge." : "Double-tap this corner."
         case .pick(let c):
-            if t.done { return "Yours now: \(Catalog.info(m.config.corners[c.rawValue] ?? "none", in: Catalog.corner).name.lowercased())." }
+            if t.done { return "Yours now: \(Tutorial.say(m.config.corners[c.rawValue] ?? "none"))." }
             return "This spot is yours. Pick what it does."
         case .finale:
             let cfg = Settings.config
-            let names = t.rest.map { Catalog.info(cfg.corners[$0.rawValue] ?? "none", in: Catalog.corner).name.lowercased() }
+            let names = t.rest.map { Tutorial.say(cfg.corners[$0.rawValue] ?? "none") }
             switch names.count {
             case 0: return "That's everything."
             case 1: return "\(names[0].prefix(1).uppercased() + names[0].dropFirst()) is here too."
@@ -623,7 +646,11 @@ struct TutorialPad: View {
         let fresh = t.current == .finale && t.rest.contains(c)
         guard z != .idle || fresh else { return nil }
         let strong = z == .target || z == .done || fresh
-        let name = Text(Catalog.info(action, in: Catalog.corner).name.uppercased())
+        let app = AppRef.find(action), icon = app?.url.map { AppRef.icon($0.path) }
+        let name = HStack(spacing: 4) {
+            if let icon { Image(nsImage: icon).resizable().interpolation(.high).frame(width: 13, height: 13) }
+            Text((app?.name ?? Catalog.info(action, in: Catalog.corner).name).uppercased())
+        }
         return AnyView(HStack(spacing: 5) {
             if c.trailing { name }
             Image(systemName: c.arrow).font(.system(size: 8, weight: .bold)).opacity(0.6)

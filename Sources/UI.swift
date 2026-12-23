@@ -1,6 +1,7 @@
 import Cocoa
 import SwiftUI
 import ServiceManagement
+import UniformTypeIdentifiers
 
 // MARK: - Theme (monochrome; color only for warnings)
 
@@ -101,6 +102,7 @@ enum Catalog {
         if let a = list.first(where: { $0.id == id }) { return a }
         if id.hasPrefix("keys:") { return .init(id: id, name: String(id.dropFirst(5)), symbol: "command") }
         if id.hasPrefix("shell:") { return .init(id: id, name: "Shell command", symbol: "terminal") }
+        if let app = Actions.appName(id) { return .init(id: id, name: "Open \(app)", symbol: "arrow.up.forward.app") }
         if id.hasPrefix("open:") { return .init(id: id, name: "Open link", symbol: "arrow.up.forward.app") }
         return .init(id: id, name: id, symbol: "questionmark.circle")
     }
@@ -150,12 +152,633 @@ enum PopupMenu {
     }
 }
 
+/// An app in the list a spot picks from.
+struct AppEntry: Identifiable, Equatable {
+    let path: String, name: String
+    var utility = false // lives in a Utilities folder: kept under a fold at the end of the list
+    var alts: [String] = [] // what else it answers to in a search: its file's name, its short name, its maker
+    var id: String { path }
+    var icon: NSImage { AppRef.icon(path) }
+
+    /// The list as it is shown: the person's own apps first, then everything, with the utilities folded away.
+    struct Shelf { var yours: [AppEntry] = [], all: [AppEntry] = [], utilities: [AppEntry] = [] }
+
+    /// Every app in the Mac's Applications folders and one folder down (Utilities and the like), by name.
+    static func installed() -> [AppEntry] {
+        let fm = FileManager.default, me = AppRef.real(Bundle.main.bundlePath)
+        var paths: [String] = []
+        for root in ["/Applications", "/System/Applications", NSHomeDirectory() + "/Applications"] {
+            for item in (try? fm.contentsOfDirectory(atPath: root)) ?? [] where !item.hasPrefix(".") {
+                let full = root + "/" + item
+                if item.hasSuffix(".app") { paths.append(full); continue }
+                for inner in (try? fm.contentsOfDirectory(atPath: full)) ?? [] where inner.hasSuffix(".app") { paths.append(full + "/" + inner) }
+            }
+        }
+        paths.append("/System/Library/CoreServices/Finder.app")
+        paths = paths.map(AppRef.real)
+        var seen = Set<String>(), out: [AppEntry] = []
+        for path in paths where path != me && fm.fileExists(atPath: path) && seen.insert(path).inserted {
+            let info = NSDictionary(contentsOfFile: path + "/Contents/Info.plist")
+            // Helpers that only work behind the scenes (URL handlers and the like) have nothing to open.
+            if (info?["LSBackgroundOnly"] as? Bool) == true { continue }
+            let name = AppRef.name(atPath: path)
+            out.append(AppEntry(path: path, name: name, utility: path.contains("/Utilities/"), alts: alts(path: path, name: name, info: info)))
+        }
+        return out.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// "vscode" finds Visual Studio Code, "openai" finds ChatGPT: the file's name, the bundle's short name, the last part
+    /// of its identifier and its maker count too. Apple is left out, or it would find half the Mac.
+    static func alts(path: String, name: String, info: NSDictionary?) -> [String] {
+        let file = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+        let id = (info?["CFBundleIdentifier"] as? String ?? "").split(separator: ".").map(String.init)
+        var out: [String] = []
+        for s in [file, info?["CFBundleName"] as? String, id.last, id.count >= 3 ? id[1] : nil] {
+            if let s, s.count > 1, s.caseInsensitiveCompare(name) != .orderedSame, s.lowercased() != "apple", !out.contains(s) { out.append(s) }
+        }
+        return out
+    }
+
+    /// Apps with a window or a Dock icon that are running now. Finder always is, so it does not count.
+    static func openNow() -> [String] {
+        NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.bundleIdentifier != "com.apple.finder" }
+            .compactMap { $0.bundleURL?.path }.filter(listable).map(AppRef.real)
+    }
+    /// An app the list may look at without being asked: one kept in Desktop, Documents, Downloads or on another disk
+    /// would have the Mac ask for that folder, so it is left to "Browse" and to dragging it on.
+    static func listable(_ path: String) -> Bool {
+        let home = NSHomeDirectory()
+        return path.hasSuffix(".app") && !path.hasPrefix("/Volumes/")
+            && !["Desktop", "Documents", "Downloads"].contains { path.hasPrefix(home + "/" + $0 + "/") }
+    }
+    /// Apps kept in the Dock, left to right.
+    static func dock() -> [String] {
+        let tiles = UserDefaults(suiteName: "com.apple.dock")?.array(forKey: "persistent-apps") as? [[String: Any]] ?? []
+        return tiles.compactMap { (($0["tile-data"] as? [String: Any])?["file-data"] as? [String: Any])?["_CFURLString"] as? String }
+            .compactMap { URL(string: $0)?.path }.map { $0.hasSuffix("/") ? String($0.dropLast()) : $0 }.filter(listable).map(AppRef.real)
+    }
+    /// When the app was last opened, as the Mac's own index has it.
+    static func lastUsed(_ path: String) -> Date? {
+        guard let item = MDItemCreate(kCFAllocatorDefault, path as CFString) else { return nil }
+        return MDItemCopyAttribute(item, kMDItemLastUsedDate) as? Date
+    }
+
+    /// Open now, in the Dock, or used in the last two weeks: at most twelve, the most recently used first.
+    static func shelf(installed: [AppEntry], open: [String], dock: [String], used: (String) -> Date?, now: Date = Date(),
+                      exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Shelf {
+        let known = Dictionary(installed.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+        let me = AppRef.real(Bundle.main.bundlePath)
+        var when: [String: Date] = [:]
+        for a in installed { if let d = used(a.path) { when[a.path] = d } }
+        for p in open + dock where when[p] == nil { if let d = used(p) { when[p] = d } }
+        let recent = installed.map(\.path).filter { (when[$0].map { now.timeIntervalSince($0) < 14 * 86400 }) ?? false }
+        var seen = Set<String>()
+        let mine = (open + dock + recent).filter { $0 != me && exists($0) && seen.insert($0).inserted }
+        let isOpen = Set(open), place = Dictionary(dock.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        let yours = mine.sorted { a, b in
+            if isOpen.contains(a) != isOpen.contains(b) { return isOpen.contains(a) }
+            let x = when[a] ?? .distantPast, y = when[b] ?? .distantPast
+            if x != y { return x > y }
+            return (place[a] ?? .max) < (place[b] ?? .max)
+        }.prefix(12).map { known[$0] ?? AppEntry(path: $0, name: AppRef.name(atPath: $0)) }
+        return Shelf(yours: Array(yours), all: installed.filter { !$0.utility }, utilities: installed.filter(\.utility))
+    }
+    static func shelf() -> Shelf { shelf(installed: installed(), open: openNow(), dock: dock(), used: lastUsed) }
+}
+
+/// Search the way a launcher does it. Nothing has to be typed exactly: the start of any word, letters run together
+/// ("appstore"), initials ("vsc"), the inside of a word ("gpt"), another name the app goes by ("vscode"), or one slip
+/// of the finger ("chorme") all find it. What fits best comes first, and among equals the apps the person uses.
+enum Fuzzy {
+    private static func fold(_ c: Character) -> Character {
+        String(c).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).first ?? c
+    }
+    private static func word(_ c: Character) -> Bool { c.isLetter || c.isNumber }
+    /// Where words start: after a gap, and at a capital inside a word (the G of ChatGPT, the T of FaceTime).
+    private static func starts(_ o: [Character]) -> [Int] {
+        o.indices.filter { i in word(o[i]) && (i == 0 || !word(o[i - 1]) || (o[i].isUppercase && o[i - 1].isLowercase)) }
+    }
+
+    /// Which letters of `name` the search lands on, and how good the fit is (lower is better). Nil when it does not fit.
+    /// 0 the name starts with it · 1 a later word does · 2 it runs across words from the start of one · 3 the words' initials
+    /// 4 inside a word · 5 across words from inside one · 6 its letters come in order. One letter finds only what starts with it.
+    static func match(_ q: String, in name: String) -> (rank: Int, at: [Int])? {
+        let o = Array(name), n = o.map(fold)
+        let raw = q.trimmingCharacters(in: .whitespaces).map(fold), k = raw.filter(word)
+        guard !k.isEmpty, k.count <= n.count else { return nil }
+        let starts = starts(o)
+        func at(_ i: Int) -> Bool { i + raw.count <= n.count && Array(n[i..<i + raw.count]) == raw }
+        if at(0) { return (0, Array(0..<raw.count)) }
+        if let i = starts.first(where: at) { return (1, Array(i..<i + raw.count)) }
+        guard k.count > 1 else { return nil }
+        let letters = n.indices.filter { word(n[$0]) }, isStart = Set(starts)
+        func run(_ j: Int) -> [Int]? { // the search laid over the letters from the j-th on, gaps skipped
+            guard j + k.count <= letters.count else { return nil }
+            for i in k.indices where n[letters[j + i]] != k[i] { return nil }
+            return k.indices.map { letters[j + $0] }
+        }
+        for j in letters.indices where isStart.contains(letters[j]) { if let hit = run(j) { return (2, hit) } }
+        for j in starts.indices where k.count <= starts.count - j {
+            if k.indices.allSatisfy({ n[starts[j + $0]] == k[$0] }) { return (3, k.indices.map { starts[j + $0] }) }
+        }
+        if let i = n.indices.first(where: at) { return (4, Array(i..<i + raw.count)) }
+        for j in letters.indices { if let hit = run(j) { return (5, hit) } }
+        guard k.count >= 3 else { return nil }
+        for s in starts where n[s] == k[0] { // letters in order, from the start of a word
+            var hit = [s], next = s + 1
+            for c in k.dropFirst() {
+                guard let i = (next..<n.count).first(where: { n[$0] == c }) else { hit = []; break }
+                hit.append(i); next = i + 1
+            }
+            if hit.count == k.count { return (6, hit) }
+        }
+        return nil
+    }
+
+    /// One slip forgiven, two in a long word: a letter missing, added, wrong, or two swapped. The first letter has to be
+    /// right and there have to be four, or everything would look like everything.
+    static func typo(_ q: String, in name: String) -> [Int]? {
+        let o = Array(name), n = o.map(fold), k = q.map(fold).filter(word)
+        guard k.count >= 4 else { return nil }
+        let allow = k.count >= 8 ? 2 : 1
+        for s in starts(o) where n[s] == k[0] {
+            let run = (s..<n.count).filter { word(n[$0]) }
+            for len in [0, 1, -1, 2, -2].map({ k.count + $0 }) where len >= 2 && len <= run.count && abs(len - k.count) <= allow {
+                if slips(k, run.prefix(len).map { n[$0] }) <= allow { return Array(run.prefix(len)) }
+            }
+        }
+        return nil
+    }
+    /// How many slips apart two spellings are.
+    static func slips(_ a: [Character], _ b: [Character]) -> Int {
+        var d = Array(repeating: Array(repeating: 0, count: b.count + 1), count: a.count + 1)
+        for i in 0...a.count { d[i][0] = i }
+        for j in 0...b.count { d[0][j] = j }
+        guard !a.isEmpty, !b.isEmpty else { return max(a.count, b.count) }
+        for i in 1...a.count {
+            for j in 1...b.count {
+                let cost = a[i - 1] == b[j - 1] ? 0 : 1
+                d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+                if i > 1, j > 1, a[i - 1] == b[j - 2], a[i - 2] == b[j - 1] { d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1) }
+            }
+        }
+        return d[a.count][b.count]
+    }
+
+    /// An app against a search: its name first, then what else it goes by (10 and up, nothing lit), then a slip (20).
+    static func score(_ q: String, _ app: AppEntry) -> (rank: Int, at: [Int])? {
+        if let m = match(q, in: app.name) { return m }
+        let other = app.alts.compactMap { match(q, in: $0)?.rank }.filter { $0 <= 4 }.min()
+        if let other { return (10 + other, []) }
+        if let at = typo(q, in: app.name) { return (20, at) }
+        return nil
+    }
+    /// Fits of about the same worth: within one, the apps the person uses come first.
+    static func tier(_ rank: Int) -> Int {
+        switch rank {
+        case 0, 1: return 0
+        case 2, 3, 10, 11: return 1
+        case 20: return 3
+        default: return 2
+        }
+    }
+}
+
+/// What is lit in the list of apps. On its own, so that moving through the list redraws the list and not the panel.
+final class PickerState: ObservableObject {
+    @Published var sel: Int?
+    var count = 0, keyAt = Date.distantPast, mouse = NSEvent.mouseLocation
+    /// Arrow keys: down from nothing lights the first row.
+    func move(_ by: Int) {
+        guard count > 0 else { return }
+        keyAt = Date()
+        sel = min(max((sel ?? (by > 0 ? -1 : count)) + by, 0), count - 1)
+    }
+}
+
+/// The apps on this Mac, in the panel's own look, for a spot that opens one. It covers the panel (or the walkthrough)
+/// while it is up. The person's own apps come first: open now, in the Dock, or used lately. Typing narrows the list,
+/// the arrow keys move through it, Return picks, Esc clears the search and then goes back.
+struct AppList: View {
+    @EnvironmentObject var m: Model
+    @ObservedObject private var p = Model.shared.picker
+    let corner: Corner
+    var compact = false               // in the walkthrough's small window: no big title, no Finder fallback
+    let onPick: (String) -> Void      // gets the action to store for the spot
+    let onBack: () -> Void
+    @State private var shelf = AppEntry.Shelf()
+    @State private var more = false   // the utilities, unfolded
+    @State private var query = ""
+    @State private var hits: [Hit] = []
+    @FocusState private var typing: Bool
+
+    struct Hit: Equatable { let app: AppEntry; let at: [Int] }
+    /// A row and its place from the top (what the arrow keys count). Its id names the app and the section, so a row is
+    /// never mistaken for the one that stood there before.
+    struct Row: Identifiable { let id: String; let n: Int; let app: AppEntry; var marks: [Int]? = nil }
+    var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// Everything that fits the search, best first.
+    static func find(_ q: String, in shelf: AppEntry.Shelf) -> [Hit] {
+        let mine = Dictionary(shelf.yours.enumerated().map { ($1.path, $0) }, uniquingKeysWith: { a, _ in a })
+        var seen = Set<String>(), found: [(hit: Hit, tier: Int, mine: Int, rank: Int)] = []
+        for a in shelf.all + shelf.utilities + shelf.yours where seen.insert(a.path).inserted {
+            if let f = Fuzzy.score(q, a) { found.append((Hit(app: a, at: f.at), Fuzzy.tier(f.rank), mine[a.path] ?? .max, f.rank)) }
+        }
+        found.sort { x, y in
+            if x.tier != y.tier { return x.tier < y.tier }
+            if x.mine != y.mine { return x.mine < y.mine }
+            if x.rank != y.rank { return x.rank < y.rank }
+            return x.hit.app.name.localizedCaseInsensitiveCompare(y.hit.app.name) == .orderedAscending
+        }
+        return found.map(\.hit)
+    }
+
+    var yourRows: [Row] { shelf.yours.enumerated().map { Row(id: "y:" + $1.path, n: $0, app: $1) } }
+    var allRows: [Row] { shelf.all.enumerated().map { Row(id: "a:" + $1.path, n: shelf.yours.count + $0, app: $1) } }
+    var utilityRows: [Row] { shelf.utilities.enumerated().map { Row(id: "u:" + $1.path, n: shelf.yours.count + shelf.all.count + $0, app: $1) } }
+    var foundRows: [Row] { hits.enumerated().map { Row(id: "s:" + $1.app.path, n: $0, app: $1.app, marks: $1.at) } }
+    /// Top to bottom, as the arrow keys walk it.
+    var rows: [Row] { searching ? foundRows : yourRows + allRows + (more ? utilityRows : []) }
+
+    func pick(_ a: AppEntry) { onPick(AppRef.action(for: URL(fileURLWithPath: a.path))) }
+
+    /// The pointer lights a row only when it is the pointer that moved: rows sliding under a still pointer, as the list
+    /// scrolls, light nothing.
+    func pointed(_ n: Int) {
+        let at = NSEvent.mouseLocation
+        guard at != p.mouse else { return }
+        p.mouse = at
+        if p.sel != n { p.sel = n }
+    }
+
+    func row(_ r: Row, _ chosen: String?) -> some View {
+        AppRow(app: r.app, n: r.n, chosen: r.app.path == chosen, lit: p.sel == r.n, marks: r.marks,
+               moved: { pointed(r.n) }) { pick(r.app) }
+            .equatable()
+            .id(r.id)
+    }
+
+    /// After the search or the list changed: what fits, how many rows the arrow keys have, and the first match lit.
+    func refresh() {
+        hits = searching ? Self.find(query, in: shelf) : []
+        p.count = searching ? hits.count : shelf.yours.count + shelf.all.count + (more ? shelf.utilities.count : 0)
+        p.sel = searching && !hits.isEmpty ? 0 : nil
+    }
+
+    var body: some View {
+        let chosen = AppRef.find(m.config.corners[corner.rawValue] ?? "none")?.url.map { AppRef.real($0.path) }
+        VStack(alignment: .leading, spacing: compact ? 9 : 14) {
+            HStack(alignment: .center) {
+                if compact {
+                    Text("OPEN APP · \(corner.place.uppercased())").font(N.mono(9.5, .medium)).tracking(1.2).foregroundStyle(N.dim)
+                } else {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Open app").font(.system(size: 24, weight: .regular, design: .serif))
+                        Text("\(corner.place.uppercased()) · DOUBLE-TAP").font(N.mono(9.5)).tracking(1.2).foregroundStyle(N.dim)
+                    }
+                }
+                Spacer()
+                AppListBack(action: onBack)
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").font(.system(size: 10, weight: .bold)).foregroundStyle(N.dim)
+                TextField("", text: $query, prompt: Text("SEARCH").foregroundColor(N.faint))
+                    .textFieldStyle(.plain).font(N.mono(11, .medium)).focused($typing)
+                    .autocorrectionDisabled()
+                    .onSubmit { if searching || p.sel != nil, let r = rows[safe: p.sel ?? 0] { pick(r.app) } }
+                if searching {
+                    Button { query = "" } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(N.dim) }
+                        .buttonStyle(.plain).focusable(false)
+                }
+            }
+            .padding(.horizontal, 12).frame(height: compact ? 28 : 32)
+            .background(Capsule().fill(N.ink.opacity(0.07)))
+            .overlay(Pill().inset(by: 0.5).stroke(N.ink.opacity(typing ? 0.3 : 0.14), lineWidth: 1))
+            ScrollViewReader { scroll in
+                ScrollView {
+                    // Not a lazy stack: a hundred small rows cost nothing, and they scroll without a hitch.
+                    VStack(alignment: .leading, spacing: 2) {
+                        Color.clear.frame(height: 0).id("top")
+                        if searching {
+                            SectionHead(index: String(format: "%02d", hits.count), title: hits.isEmpty ? "NOTHING FOUND" : "FOUND",
+                                        note: hits.isEmpty ? nil : "↵ PICKS FIRST").padding(.bottom, 6)
+                            ForEach(foundRows) { row($0, chosen) }
+                        } else {
+                            if !shelf.yours.isEmpty {
+                                SectionHead(index: "01", title: "YOUR APPS", note: "RECENT FIRST").padding(.bottom, 6)
+                                ForEach(yourRows) { row($0, chosen) }
+                                SectionHead(index: "02", title: "ALL APPS", note: nil).padding(.top, 14).padding(.bottom, 6)
+                            }
+                            ForEach(allRows) { row($0, chosen) }
+                            if !shelf.utilities.isEmpty {
+                                // The Mac's utilities are rarely the one wanted: folded until asked for. Search finds them either way.
+                                FoldRow(title: "\(shelf.utilities.count) UTILITIES", open: more) {
+                                    withAnimation(Theme.snappy) { more.toggle() }
+                                    p.count = shelf.yours.count + shelf.all.count + (more ? shelf.utilities.count : 0)
+                                }
+                                if more { ForEach(utilityRows) { row($0, chosen) } }
+                            }
+                        }
+                        if !compact {
+                            // An app kept somewhere else: the Mac's own file picker finds it.
+                            Button { onBack(); AppPicker.choose { onPick($0) } } label: {
+                                Text("NOT HERE? BROWSE →").font(N.mono(9.5, .medium)).tracking(1.1).foregroundStyle(N.dim)
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 9).padding(.vertical, 12).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).focusable(false)
+                        }
+                    }
+                    .padding(.bottom, 18)
+                }
+                .scrollIndicators(.never)
+                // The list fades out at the bottom edge: there is more below.
+                .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: compact ? 0.82 : 0.93), .init(color: .clear, location: 1)],
+                                     startPoint: .top, endPoint: .bottom))
+                .onChange(of: p.sel) { _, i in
+                    if let i, Date().timeIntervalSince(p.keyAt) < 0.4, let r = rows[safe: i] {
+                        withAnimation(.easeOut(duration: 0.12)) { scroll.scrollTo(r.id, anchor: .center) }
+                    }
+                }
+                .onChange(of: query) { _, _ in refresh(); scroll.scrollTo("top", anchor: .top) } // what fits best is at the top: so is the list
+            }
+        }
+        .padding(.horizontal, compact ? 14 : 16).padding(.top, compact ? 12 : 18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onAppear {
+            p.sel = nil; p.count = 0; p.mouse = NSEvent.mouseLocation
+            query = m.pickerSeed
+            typing = true
+            // The arrow keys and Esc belong to the list while it is up, wherever the typing goes.
+            ListKeys.set { e in
+                switch e.keyCode {
+                case 125: p.move(1); return nil
+                case 126: p.move(-1); return nil
+                case 53: if searching { query = "" } else { onBack() }; return nil // Esc empties the search first, as Spotlight does
+                default: return e
+                }
+            }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let found = AppEntry.shelf()
+                for a in found.yours + found.all + found.utilities { _ = AppRef.icon(a.path) } // drawn once, here, not while scrolling
+                DispatchQueue.main.async { shelf = found; refresh() }
+            }
+        }
+        .onDisappear { ListKeys.clear() }
+        .onChange(of: m.pickerSeed) { _, s in query = s }
+    }
+}
+
+extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
+}
+
+/// The list of apps' hold on the arrow keys and Esc. Kept here, not in the view: a view whose window is closed
+/// is never told it disappeared, and the keys would stay taken.
+enum ListKeys {
+    private static var monitor: Any?
+    static var held: Bool { monitor != nil }
+    static func set(_ handle: @escaping (NSEvent) -> NSEvent?) {
+        clear()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: handle)
+    }
+    static func clear() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+}
+
+struct FoldRow: View {
+    let title: String
+    let open: Bool
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text("MORE").foregroundStyle(N.faint)
+                Text(title).foregroundStyle(hover ? N.ink : N.dim)
+                Rectangle().fill(N.ink.opacity(0.1)).frame(height: 1)
+                Image(systemName: "chevron.down").font(.system(size: 7, weight: .heavy)).foregroundStyle(hover ? N.ink : N.dim)
+                    .rotationEffect(.degrees(open ? 180 : 0))
+            }
+            .font(N.mono(9.5, .medium)).tracking(1.3)
+            .padding(.top, 14).padding(.bottom, 6).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).focusable(false).onHover { hover = $0 }
+    }
+}
+
+struct AppListBack: View {
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.left").font(.system(size: 8, weight: .bold))
+                Text("BACK").font(N.mono(9.5, .medium)).tracking(1.1)
+            }
+            .foregroundStyle(hover ? N.paper : N.ink)
+            .padding(.horizontal, 11).frame(height: 28)
+            .background(Capsule().fill(hover ? N.ink : N.ink.opacity(0.07)))
+            .overlay(Pill().inset(by: 0.5).stroke(N.ink.opacity(hover ? 0 : 0.14), lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(Squish(scale: 0.94)).focusable(false)
+        .onHover { hover = $0 }
+        .animation(.easeOut(duration: 0.12), value: hover)
+    }
+}
+
+/// One app in the list. It is redrawn only when what it shows changes, so lighting one row leaves the others alone.
+struct AppRow: View, Equatable {
+    let app: AppEntry
+    let n: Int
+    let chosen: Bool
+    let lit: Bool
+    var marks: [Int]? = nil // while searching: the letters the search landed on stay strong, the rest step back
+    let moved: () -> Void   // the pointer moved over the row
+    let action: () -> Void
+
+    static func == (a: AppRow, b: AppRow) -> Bool {
+        a.app == b.app && a.n == b.n && a.chosen == b.chosen && a.lit == b.lit && a.marks == b.marks
+    }
+
+    var name: Text {
+        let up = Array(app.name.uppercased()), base = lit ? N.paper : N.ink
+        // Found by another name or nothing to point at: the whole name stays strong.
+        guard let marks, !marks.isEmpty, up.count == app.name.count else { return Text(String(up)).foregroundColor(base) }
+        let on = Set(marks)
+        return up.enumerated().reduce(Text("")) { $0 + Text(String($1.element)).foregroundColor(on.contains($1.offset) ? base : base.opacity(0.45)) }
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(nsImage: app.icon).resizable().interpolation(.high).frame(width: 20, height: 20)
+                name.font(N.mono(10.5, .medium)).tracking(0.6).lineLimit(1)
+                Spacer(minLength: 6)
+                if chosen { Circle().fill(N.red).frame(width: 6, height: 6) }
+                else if lit { Image(systemName: "return").font(.system(size: 8, weight: .bold)).opacity(0.6) }
+            }
+            .foregroundStyle(lit ? N.paper : N.ink)
+            .padding(.horizontal, 9).frame(height: 32)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(lit ? N.ink : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).focusable(false)
+        .onContinuousHover { if case .active = $0 { moved() } }
+    }
+}
+
+/// The Mac's own file picker, opened on Applications, for a spot that opens an app.
+enum AppPicker {
+    static var showing = false
+    static weak var panel: NSOpenPanel?
+    static func choose(then pick: @escaping (String) -> Void) {
+        guard !showing else { return }
+        let p = NSOpenPanel()
+        p.directoryURL = URL(fileURLWithPath: "/Applications")
+        p.allowedContentTypes = [.applicationBundle]
+        p.canChooseFiles = true
+        p.canChooseDirectories = false
+        p.allowsMultipleSelection = false
+        p.prompt = "Choose"
+        p.message = "Pick the app this spot opens."
+        p.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1) // above Nook's own panel, which stays open
+        showing = true
+        panel = p
+        NSApp.activate(ignoringOtherApps: true)
+        p.begin { r in
+            showing = false
+            if r == .OK, let url = p.url { pick(AppRef.action(for: url)) }
+        }
+    }
+}
+
 /// A place in a SwiftUI view that AppKit can hang a menu from.
 final class MenuAnchor { weak var view: NSView? }
 struct MenuAnchorView: NSViewRepresentable {
     let anchor: MenuAnchor
     func makeNSView(context: Context) -> NSView { let v = NSView(); anchor.view = v; return v }
     func updateNSView(_ v: NSView, context: Context) { anchor.view = v }
+}
+
+// MARK: - What's new (a small card under the menu bar icon, after an update with something to see)
+
+struct WhatsNewView: View {
+    let lines: [WhatsNew.Line]
+    var open: () -> Void = {}
+    var close: () -> Void = {}
+    var hovering: (Bool) -> Void = { _ in }
+    @State private var hover = false
+    @State private var closeHover = false
+    static let width: CGFloat = 268
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 7) {
+                Circle().fill(N.red).frame(width: 6, height: 6)
+                Text("NEW IN \(lines.first?.version ?? "")").font(N.mono(9.5, .medium)).tracking(1.3).foregroundStyle(N.dim)
+                Spacer()
+                Button(action: close) {
+                    Image(systemName: "xmark").font(.system(size: 7.5, weight: .bold))
+                        .foregroundStyle(closeHover ? N.ink : N.dim).frame(width: 20, height: 20).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).focusable(false).onHover { closeHover = $0 }.help("Dismiss")
+            }
+            ForEach(lines, id: \.version) { l in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(l.title).font(.system(size: 17, weight: .regular, design: .serif)).fixedSize(horizontal: false, vertical: true)
+                    Text(l.how).font(N.mono(9.5)).tracking(1.1).foregroundStyle(N.dim)
+                }
+            }
+            HStack(spacing: 5) {
+                Text("SHOW ME").font(N.mono(9.5, .medium)).tracking(1.1)
+                Image(systemName: "arrow.right").font(.system(size: 8, weight: .bold))
+            }
+            .foregroundStyle(hover ? N.paper : N.ink)
+            .padding(.horizontal, 11).frame(height: 26)
+            .background(Capsule().fill(hover ? N.ink : N.ink.opacity(0.07)))
+            .overlay(Pill().inset(by: 0.5).stroke(N.ink.opacity(hover ? 0 : 0.14), lineWidth: 1))
+            .animation(.easeOut(duration: 0.12), value: hover)
+        }
+        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 14)
+        .frame(width: Self.width, alignment: .leading)
+        .background(ZStack { N.paper; DotGrid(pitch: 11, radius: 0.7, color: N.ink.opacity(0.07)) })
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(N.ink.opacity(0.12), lineWidth: 1))
+        .foregroundStyle(N.ink)
+        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .onTapGesture(perform: open) // the whole card opens the panel
+        .onHover { hover = $0; hovering($0) }
+        .focusEffectDisabled()
+    }
+}
+
+/// A click on the card counts even though Nook is not the app in front.
+final class FirstClickHost<V: View>: NSHostingView<V> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+final class WhatsNewToast {
+    static let shared = WhatsNewToast()
+    private(set) var panel: NSPanel?
+    private var timer: Timer?
+
+    /// Hangs the card under the menu bar icon. It leaves by itself after a while, sooner once the pointer has been over it.
+    func show(_ lines: [WhatsNew.Line], under button: NSStatusBarButton, open: @escaping () -> Void) {
+        guard !lines.isEmpty, panel == nil, let bw = button.window else { return }
+        let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.level = .statusBar
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        p.appearance = switch Settings.config.appearance {
+        case "dark": NSAppearance(named: .darkAqua)
+        case "light": NSAppearance(named: .aqua)
+        default: nil
+        }
+        let host = FirstClickHost(rootView: WhatsNewView(lines: lines,
+            open: { [weak self] in self?.dismiss(); open() },
+            close: { [weak self] in self?.dismiss() },
+            hovering: { [weak self] over in self?.leave(after: over ? nil : 4) }))
+        p.contentView = host
+        let size = host.fittingSize
+        let b = bw.convertToScreen(button.convert(button.bounds, to: nil))
+        let screen = bw.screen?.visibleFrame ?? NSScreen.main!.visibleFrame
+        let x = (min(max(b.midX - size.width / 2, screen.minX + 8), screen.maxX - size.width - 8)).rounded()
+        let frame = NSRect(x: x, y: (b.minY - size.height - 6).rounded(), width: size.width, height: size.height)
+        p.setFrame(frame.offsetBy(dx: 0, dy: 6), display: true)
+        p.alphaValue = 0
+        p.orderFrontRegardless()
+        p.invalidateShadow()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.25
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1)
+            p.animator().alphaValue = 1
+            p.animator().setFrame(frame, display: true)
+        }
+        panel = p
+        leave(after: 12)
+    }
+
+    private func leave(after seconds: TimeInterval?) {
+        timer?.invalidate(); timer = nil
+        guard let seconds else { return } // the pointer is over it: it stays
+        timer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in self?.dismiss() }
+    }
+
+    func dismiss() {
+        timer?.invalidate(); timer = nil
+        guard let p = panel else { return }
+        panel = nil
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.16
+            p.animator().alphaValue = 0
+        }, completionHandler: { p.orderOut(nil) })
+    }
 }
 
 // MARK: - Model (main thread)
@@ -172,6 +795,13 @@ final class Model: ObservableObject {
     @Published var brightness = 0.0
     @Published var focus = Focus.brightness
     @Published var askedAccess = false // ALLOW was pressed this launch
+    @Published var picking: Corner? // the spot whose app is being chosen: the panel shows its list of apps
+    let picker = PickerState()      // the row lit in that list, by the pointer or the arrow keys
+    var pickerSel: Int? { get { picker.sel } set { picker.sel = newValue } }
+    var pickerCount: Int { get { picker.count } set { picker.count = newValue } }
+    @Published var pickerSeed = "" // a search typed for the person: only snapshots do
+    @Published var dropSpot: Corner? // an app is being dragged over the trackpad: the spot it would land on
+    func pickerMove(_ by: Int) { picker.move(by) }
     @Published var customizeHint = false // just after the walkthrough: the panel points at its corner labels
     @Published var accessibility = AXIsProcessTrusted()
     @Published var enabled = true
@@ -454,11 +1084,21 @@ struct PanelView: View {
         .padding(.bottom, 14)
         .frame(width: Self.width)
         .background(background)
+        .overlay {
+            if let c = m.picking {
+                AppList(corner: c, onPick: { action in
+                    withAnimation(Theme.snappy) { m.update { $0.corners[c.rawValue] = action }; m.customizeHint = false; m.picking = nil }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { m.flashCorner(c) } // the spot it landed on lights up
+                }, onBack: { m.picking = nil })
+                .background(background).transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(N.ink.opacity(0.12), lineWidth: 1))
         .foregroundStyle(N.ink)
         .focusEffectDisabled() // no keyboard focus rings on the chips
         .animation(Theme.spring, value: issue)
+        .animation(Theme.snappy, value: m.picking)
         .animation(Theme.spring, value: m.welcomed)
         .animation(Theme.spring, value: m.enabled)
     }
@@ -580,6 +1220,7 @@ struct SectionHead: View {
         }
         .font(N.mono(9.5, .medium))
         .tracking(1.3)
+        .lineLimit(1).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -1086,8 +1727,47 @@ struct TrackpadMap: View {
                 }
             }
             .animation(Theme.snappy, value: m.config.edgeWidth)
+            .onDrop(of: [UTType.fileURL], delegate: SpotDrop(size: g.size, m: m))
         }
         .frame(height: Self.height)
+    }
+}
+
+extension Corner {
+    /// The spot nearest a point on the drawn trackpad: left or right half, top, middle or bottom third.
+    static func nearest(_ p: CGPoint, in size: CGSize) -> Corner {
+        let left = p.x < size.width / 2
+        if p.y < size.height / 3 { return left ? .topLeft : .topRight }
+        if p.y < size.height * 2 / 3 { return left ? .midLeft : .midRight }
+        return left ? .bottomLeft : .bottomRight
+    }
+}
+
+/// An app dragged from Finder or the Dock onto the drawn trackpad sets the spot it is let go over.
+struct SpotDrop: DropDelegate {
+    let size: CGSize
+    let m: Model
+    func validateDrop(info: DropInfo) -> Bool { m.picking == nil && info.hasItemsConforming(to: [UTType.fileURL]) }
+    func dropEntered(info: DropInfo) { m.dropSpot = Corner.nearest(info.location, in: size) }
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        let c = Corner.nearest(info.location, in: size)
+        if m.dropSpot != c { m.dropSpot = c }
+        return DropProposal(operation: .copy)
+    }
+    func dropExited(info: DropInfo) { m.dropSpot = nil }
+    func performDrop(info: DropInfo) -> Bool {
+        let c = Corner.nearest(info.location, in: size), m = m
+        m.dropSpot = nil
+        guard let item = info.itemProviders(for: [UTType.fileURL]).first else { return false }
+        _ = item.loadObject(ofClass: URL.self) { url, _ in
+            guard let url, url.pathExtension == "app" else { return } // anything but an app is let fall
+            DispatchQueue.main.async { SpotDrop.set(url, on: c, m) }
+        }
+        return true
+    }
+    static func set(_ url: URL, on c: Corner, _ m: Model) {
+        withAnimation(Theme.snappy) { m.update { $0.corners[c.rawValue] = AppRef.action(for: url) }; m.customizeHint = false }
+        m.flashCorner(c)
     }
 }
 
@@ -1103,22 +1783,25 @@ struct CornerTag: View {
         let flashing = m.flash == corner
         let off = current == "none"
         let bare = off && corner.isMid // a middle spot nobody has set: just a quiet plus
+        let aimed = m.dropSpot == corner // an app is being dragged over this spot
+        let lit = hover || aimed
         Button { taps += 1; menu(current, info) } label: {
             HStack(spacing: 5) {
                 if bare {
                     Image(systemName: "plus").font(.system(size: 8, weight: .bold)).opacity(0.75)
                 } else {
-                    if corner.trailing { label(info, off) }
+                    if corner.trailing { label(info, off, current) }
                     Image(systemName: corner.arrow).font(.system(size: 7.5, weight: .bold)).opacity(0.6)
-                    if !corner.trailing { label(info, off) }
+                    if !corner.trailing { label(info, off, current) }
                 }
             }
-            .foregroundStyle(hover || flashing ? N.paper : (off ? N.dim : N.ink))
+            .foregroundStyle(lit || flashing ? N.paper : (off ? N.dim : N.ink))
             .padding(.horizontal, bare ? 0 : 9).frame(width: bare ? 24 : nil, height: 24)
-            .background(Capsule().fill(flashing ? N.red : (hover ? N.ink : N.ink.opacity(0.07))))
-            .overlay(Pill().inset(by: 0.5).stroke(N.ink.opacity(hover || flashing ? 0 : 0.14), lineWidth: 1))
-            .scaleEffect(flashing ? 1.1 : 1)
+            .background(Capsule().fill(flashing ? N.red : (lit ? N.ink : N.ink.opacity(0.07))))
+            .overlay(Pill().inset(by: 0.5).stroke(N.ink.opacity(lit || flashing ? 0 : 0.14), lineWidth: 1))
+            .scaleEffect(flashing ? 1.1 : (aimed ? 1.08 : 1))
             .animation(.spring(response: 0.25, dampingFraction: 0.5), value: flashing)
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: aimed)
             .animation(.easeOut(duration: 0.12), value: hover)
             .contentShape(Capsule())
         }
@@ -1126,13 +1809,17 @@ struct CornerTag: View {
         .modifier(Beckon(on: m.customizeHint))
         .focusable(false)
         .onHover { hover = $0 }
-        .help(bare ? "\(corner.place) · click to add a double-tap here."
-                   : "\(corner.place) · double-tap runs “\(info.name)”. Click to change.")
+        .help(bare ? "\(corner.place) · click to add a double-tap here, or drop an app on it."
+                   : "\(corner.place) · double-tap runs “\(info.name)”. Click to change, or drop an app on it.")
     }
 
-    func label(_ info: ActionInfo, _ off: Bool) -> some View {
-        HStack(spacing: 4) {
-            Text(off ? "NONE" : info.name.uppercased())
+    func label(_ info: ActionInfo, _ off: Bool, _ current: String) -> some View {
+        // An app that is on this Mac is its own icon and name; one that has gone says what it was.
+        let app = AppRef.find(current), icon = app?.url.map { AppRef.icon($0.path) }
+        return HStack(spacing: 4) {
+            if let icon { Image(nsImage: icon).resizable().interpolation(.high).frame(width: 13, height: 13) }
+            else if app != nil { Image(systemName: "questionmark.app.dashed").font(.system(size: 10, weight: .semibold)).opacity(0.7) }
+            Text(off ? "NONE" : (app?.name ?? info.name).uppercased())
                 .font(N.mono(9.5, .medium)).tracking(0.6).lineLimit(1).minimumScaleFactor(0.7)
                 .contentTransition(.opacity)
             Image(systemName: "chevron.down").font(.system(size: 6.5, weight: .heavy)).opacity(0.55)
@@ -1140,13 +1827,16 @@ struct CornerTag: View {
     }
 
     func menu(_ current: String, _ info: ActionInfo) {
+        let set = { (id: String) in withAnimation(Theme.snappy) { m.update { $0.corners[corner.rawValue] = id }; m.customizeHint = false } }
+        let app = Actions.appName(current)
         var choices = Catalog.corner
-        if !choices.contains(where: { $0.id == current }) { choices.insert(info, at: 0) }
-        PopupMenu.show([PopItem(title: "\(corner.place) · double-tap")] + [.separator] + choices.map { a in
-            PopItem(title: a.name, symbol: a.symbol, checked: a.id == current) {
-                withAnimation(Theme.snappy) { m.update { $0.corners[corner.rawValue] = a.id }; m.customizeHint = false }
-            }
-        })
+        if app == nil, !choices.contains(where: { $0.id == current }) { choices.insert(info, at: 0) }
+        var items = choices.map { a in PopItem(title: a.name, symbol: a.symbol, checked: a.id == current) { set(a.id) } }
+        // Any app on this Mac: the item names the one chosen, and picking it again changes it.
+        items.insert(PopItem(title: app.map { "Open \($0)…" } ?? "Open app…", symbol: "arrow.up.forward.app", checked: app != nil) {
+            m.picking = corner
+        }, at: max(items.count - 1, 0)) // just above Nothing
+        PopupMenu.show([PopItem(title: "\(corner.place) · double-tap")] + [.separator] + items)
     }
 }
 
@@ -1470,17 +2160,38 @@ final class PanelController {
 
         monitors.forEach { NSEvent.removeMonitor($0) }
         monitors = [
-            NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in self?.close() } as Any,
+            // A click outside closes the panel, but not while the app picker is up: the choice shows here afterwards.
+            NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
+                guard !AppPicker.showing else { return }
+                if e.type == .rightMouseDown { self?.close() } else { self?.closeOnRelease() }
+            } as Any,
             NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-                if e.keyCode == 53 { self?.close(); return nil }
-                return e
+                // Esc in the list of apps or in the Mac's file picker is theirs: it goes back a step, not out.
+                guard e.keyCode == 53, !AppPicker.showing, Model.shared.picking == nil else { return e }
+                self?.close()
+                return nil
             } as Any,
         ]
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in Model.shared.refresh() }
     }
 
+    /// A press outside closes the panel when it is let go, not before: it may be the start of dragging an app
+    /// from Finder or the Dock onto a spot, and that ends over the panel.
+    private var release: Timer?
+    func closeOnRelease() {
+        release?.invalidate()
+        release = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [weak self] t in
+            guard let self, self.isOpen else { t.invalidate(); return }
+            guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+            t.invalidate()
+            if !self.panel.frame.contains(NSEvent.mouseLocation) { self.close() }
+        }
+    }
+
     func close() {
+        release?.invalidate(); release = nil
+        if Model.shared.picking != nil { ListKeys.clear() }
         monitors.forEach { NSEvent.removeMonitor($0) }
         monitors = []
         timer?.invalidate(); timer = nil
@@ -1492,6 +2203,8 @@ final class PanelController {
         let work = DispatchWorkItem { [weak self] in
             self?.panel.orderOut(nil)
             Model.shared.panelShown = false // resets the entrance animations for next time
+            Model.shared.picking = nil
+            Model.shared.dropSpot = nil
             Model.shared.customizeHint = false
         }
         closing = work
@@ -1509,6 +2222,8 @@ final class HUDState: ObservableObject {
     @Published var bump = 0            // bumps when a level hits 0% or 100%
     @Published var stretch: CGFloat = 0 // 0…1 while a slide pushes past an end
     @Published var shows = 0           // replays the glyph animation for each message
+    @Published var icon: NSImage?      // an app's own icon, in place of the glyph
+    @Published var faded = false       // that icon, dimmed: the app was put away
     @Published var width: CGFloat = 240
     @Published var topInset: CGFloat = 32 // notch / menu bar height: the black area the tab grows out of
 }
@@ -1542,7 +2257,10 @@ struct HUDView: View {
         VStack(spacing: 0) {
             Color.clear.frame(height: s.topInset)
             HStack(spacing: 10) {
-                if s.level == nil, let rows = DotGlyph.rows(for: s.symbol) {
+                if s.level == nil, let icon = s.icon {
+                    Image(nsImage: icon).resizable().interpolation(.high).frame(width: 16, height: 16)
+                        .opacity(s.faded ? 0.4 : 1).saturation(s.faded ? 0 : 1)
+                } else if s.level == nil, let rows = DotGlyph.rows(for: s.symbol) {
                     DotGlyphView(rows: rows).id(s.shows)
                 } else {
                     Image(systemName: s.symbol)
@@ -1696,7 +2414,8 @@ final class HUD {
     }
 
     /// `hold` is how long it stays; `quiet` refreshes a HUD already showing the same thing without replaying its entrance.
-    func show(symbol: String, level: Double? = nil, text: String? = nil, hold: TimeInterval = 1.3, quiet: Bool = false) {
+    func show(symbol: String, level: Double? = nil, text: String? = nil, hold: TimeInterval = 1.3, quiet: Bool = false,
+              icon: NSImage? = nil, faded: Bool = false) {
         // The open panel already shows levels; don't double up.
         if level != nil, (NSApp.delegate as? AppDelegate)?.panel?.isOpen == true { return }
         if let level, let old = state.level, (level >= 1 && old < 1) || (level <= 0 && old > 0) { state.bump += 1 }
@@ -1706,6 +2425,8 @@ final class HUD {
             state.symbol = symbol
             state.level = level
             state.text = text ?? ""
+            state.icon = icon
+            state.faded = faded
         }
 
         let mouse = NSEvent.mouseLocation
